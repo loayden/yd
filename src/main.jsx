@@ -137,7 +137,16 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       // bottle never switches to a second animation system or remounts: it
       // interpolates from the journey curve into the card, holds there, then
       // interpolates from that exact card position into the dock.
-      const approachProgress = starBounds ? clamp01((window.innerHeight - starBounds.top) / (window.innerHeight * .55)) : 0;
+      const starDocumentTop = starBounds ? starBounds.top + window.scrollY : 0;
+      const cardArrivalScroll = starBounds
+        ? starDocumentTop - window.innerHeight * .45
+        : 0;
+      const transitionStartScroll = starBounds
+        ? Math.max(window.innerHeight * .55, cardArrivalScroll - window.innerHeight * 1.1)
+        : 0;
+      const approachProgress = starBounds
+        ? clamp01((window.scrollY - transitionStartScroll) / Math.max(cardArrivalScroll - transitionStartScroll, 1))
+        : 0;
       const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .65)) : 0;
       const approachBlend = smooth(approachProgress);
       const leaveBlend = smooth(leaveProgress);
@@ -193,13 +202,13 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const scale = baseScale + (1 - baseScale) * approachBlend;
       const journeyWidth = (heroWidth + (cardFrameWidth - heroWidth) * approachBlend)
         + (dockWidth - cardFrameWidth) * leaveBlend;
-      const cardReached = approachProgress >= .98 && leaveProgress === 0;
+      const cardReached = approachProgress >= .999 && leaveProgress === 0;
       // Fade only while travelling toward the card. Once the live card target
       // is reached, restore full visibility so the 3D bottle visibly replaces
       // the card artwork. It stays fully visible while leaving for the dock.
       const opacity = cardReached || leaveProgress > 0
         ? 1
-        : state.opacity + (.14 - state.opacity) * approachBlend;
+        : Math.max(.16, 1 - .84 * approachBlend);
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
