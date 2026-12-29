@@ -129,7 +129,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const viewportPoint = window.innerHeight * .42;
       const progress = Math.min(1, Math.max(0, (viewportPoint - rect.top) / travel));
       const state = interpolateBottleJourney(progress);
-      journeyState.scrollYaw = progress * Math.PI * 2;
+      const rawScrollYaw = progress * Math.PI * 2;
       const starBounds = starBoyTarget?.image?.getBoundingClientRect();
       const clamp01 = (value) => Math.min(1, Math.max(0, value));
       const smooth = (value) => value * value * (3 - 2 * value);
@@ -141,6 +141,10 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .65)) : 0;
       const approachBlend = smooth(approachProgress);
       const leaveBlend = smooth(leaveProgress);
+      // The product photograph is front-facing. Ease the continuous scroll
+      // yaw into that same front pose as the 3D bottle lands on the image,
+      // then restart the forward travel from that pose as it leaves for dock.
+      journeyState.scrollYaw = rawScrollYaw * (1 - approachBlend) + rawScrollYaw * leaveBlend;
       const overStarBoy = Boolean(starBounds && starBounds.bottom > window.innerHeight * .2 && starBounds.top < window.innerHeight * .82);
       const dockStarBoy = leaveProgress > .98;
       const approachingStarBoy = Boolean(approachProgress > 0 && leaveProgress === 0);
@@ -373,7 +377,7 @@ const navItems = [
 const STAR_BOY_PHOTO = {
   width: 1254,
   height: 1254,
-  bottle: { left: 348, top: 234, right: 711, bottom: 1108 },
+  bottle: { left: 460, top: 244, right: 820, bottom: 1108 },
 };
 
 // Projection of the unchanged model through its fixed near-orthographic
