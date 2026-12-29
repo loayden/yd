@@ -81,7 +81,7 @@ function StarBoyBottle({ geometries, materials }) {
     const tiltPitch = -j.pointerY * 0.032 * pointerAccent;
 
     const basePitch = j.rx * DEG;
-    const baseYaw = j.ry * DEG;
+    const baseYaw = j.scrollYaw + j.ry * DEG;
     const bob = j.reduced ? 0 : j.mode === 'docked' ? Math.sin(t * 0.8) * 0.006 : Math.sin(t * 0.58) * 0.009;
 
     scratch.current.set(
@@ -331,7 +331,7 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
     if (gesture.current.id !== null) return;
     // Keep the browser from starting a text selection / native drag on the
     // overlaying hero copy while the visitor spins the flacon.
-    event.preventDefault();
+    if (event.pointerType !== 'touch') event.preventDefault();
     const g = gesture.current;
     g.id = event.pointerId;
     g.startX = event.clientX;

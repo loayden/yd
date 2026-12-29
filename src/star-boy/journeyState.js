@@ -5,6 +5,7 @@ export const journeyState = {
   // Journey / DOM-driven values
   rx: 0,
   ry: 0,
+  scrollYaw: 0,
   scale: 0.9,
   opacity: 1,
   mode: 'hero', // hero | approach | product | docked
@@ -24,6 +25,7 @@ export const journeyState = {
 export function resetJourneyInteraction() {
   journeyState.targetYaw = 0;
   journeyState.targetPitch = 0;
+  journeyState.scrollYaw = 0;
   journeyState.spinYaw = 0;
   journeyState.spinPitch = 0;
   journeyState.pointerX = 0;

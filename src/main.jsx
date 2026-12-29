@@ -129,6 +129,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const viewportPoint = window.innerHeight * .42;
       const progress = Math.min(1, Math.max(0, (viewportPoint - rect.top) / travel));
       const state = interpolateBottleJourney(progress);
+      journeyState.scrollYaw = progress * Math.PI * 2;
       const starBounds = starBoyTarget?.image?.getBoundingClientRect();
       const overStarBoy = Boolean(starBounds && starBounds.bottom > window.innerHeight * .2 && starBounds.top < window.innerHeight * .82);
       const dockStarBoy = Boolean(starBounds && !overStarBoy && starBounds.bottom <= window.innerHeight * .82);
@@ -145,21 +146,30 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const baseY = compactLayout.matches
         ? window.innerWidth <= 520 ? Math.min(80, state.y + 24) : Math.min(72, state.y + 14)
         : state.y;
-      const targetX = imageBounds ? ((imageBounds.left + imageBounds.width * .5) / window.innerWidth) * 100 : baseX;
+      const dockWidth = window.innerWidth <= 520 ? 68 : 92;
+      const dockHeight = dockWidth / .449;
+      const dockX = ((window.innerWidth - (window.innerWidth <= 520 ? 14 : 22) - dockWidth * .5) / window.innerWidth) * 100;
+      const dockY = ((window.innerHeight - (window.innerWidth <= 520 ? 14 : 20) - dockHeight * .5) / window.innerHeight) * 100;
+      const dockProgress = starBounds ? Math.min(1, Math.max(0, (window.innerHeight * .82 - starBounds.bottom) / (window.innerHeight * .28))) : 0;
+      const targetX = imageBounds ? ((imageBounds.left + imageBounds.width * .5) / window.innerWidth) * 100 : dockStarBoy ? dockX : baseX;
+      const targetY = imageBounds ? 52 : dockStarBoy ? dockY : baseY;
       const targetScale = window.innerWidth <= 520 ? .72 : .56;
-      const blend = overStarBoy ? 1 : approachProgress;
+      const blend = overStarBoy ? 1 : approachingStarBoy ? approachProgress : dockStarBoy ? dockProgress : 0;
       const x = baseX + (targetX - baseX) * blend;
       const y = baseY + (52 - baseY) * blend;
       const baseScale = compactLayout.matches
         ? window.innerWidth <= 520 ? Math.min(.68, state.scale) : Math.min(.88, state.scale)
         : state.scale;
-      const scale = baseScale + (targetScale - baseScale) * blend;
+      const heroWidth = window.innerWidth <= 520 ? 250 : 430;
+      const journeyWidth = dockStarBoy ? (heroWidth + (dockWidth - heroWidth) * dockProgress) : heroWidth;
+      const scale = baseScale + (targetScale - baseScale) * (overStarBoy ? blend : 0);
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy ? 'approach' : 'hero';
       visual.style.setProperty('--journey-x', `${x}%`);
-      visual.style.setProperty('--journey-y', `${y}%`);
-      visual.style.setProperty('--journey-scale', scale.toFixed(3));
+      visual.style.setProperty('--journey-y', `${imageBounds ? y : dockStarBoy ? (baseY + (targetY - baseY) * dockProgress) : y}%`);
+      visual.style.setProperty('--journey-scale', (dockStarBoy ? 1 : scale).toFixed(3));
+      visual.style.setProperty('--journey-width', `${journeyWidth}px`);
       visual.style.setProperty('--journey-rx', `${state.rx.toFixed(2)}deg`);
       visual.style.setProperty('--journey-ry', `${state.ry.toFixed(2)}deg`);
       const opacity = approachingStarBoy || overStarBoy ? .18 + .82 * blend : betweenScenes ? .18 : state.opacity;
@@ -197,6 +207,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       if (event.matches) {
         journeyState.rx = 0;
         journeyState.ry = 0;
+        journeyState.scrollYaw = 0;
         journeyState.mode = 'hero';
         visual.classList.add('is-reduced');
         visual.style.removeProperty('--journey-opacity');
