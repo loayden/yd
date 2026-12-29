@@ -170,10 +170,10 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const betweenScenes = Boolean(starBounds && !overStarBoy && !approachingStarBoy && !dockStarBoy && window.scrollY > window.innerHeight * .55);
       const activeProduct = overStarBoy ? starBoyTarget : null;
       const baseX = compactLayout.matches
-        ? 50 + (state.x - 57) * (window.innerWidth <= 520 ? .55 : 1.05)
+        ? 50 + (state.x - 57) * (window.innerWidth <= 520 ? 1 : 1.05)
         : state.x;
       const baseY = compactLayout.matches
-        ? window.innerWidth <= 520 ? Math.min(80, state.y + 24) : Math.min(72, state.y + 14)
+        ? window.innerWidth <= 520 ? Math.min(68, state.y + 7) : Math.min(72, state.y + 14)
         : state.y;
       const dockWidth = window.innerWidth <= 520 ? 68 : 92;
       const dockHeight = dockWidth / .449;
