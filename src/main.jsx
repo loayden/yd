@@ -112,7 +112,9 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const compactLayout = window.matchMedia('(max-width: 900px)');
     let frame = 0;
+    let motionFrame = 0;
     let disposed = false;
+    const presentation = { current: null, target: null, lastTime: 0 };
     const productCards = [...root.querySelectorAll('.product-card')];
     const storySection = root.querySelector('#story');
     const starBoyTarget = productCards.map((card) => ({
@@ -121,6 +123,41 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       button: card.querySelector('.product-image-wrap'),
       product: products.find((item) => item.name === card.querySelector('.product-info h3')?.textContent),
     })).find(({ product }) => product?.id === products[0].id);
+
+    function writePresentation(values) {
+      visual.style.setProperty('--journey-x', `${values.x}%`);
+      visual.style.setProperty('--journey-y', `${values.y}%`);
+      visual.style.setProperty('--journey-scale', values.scale.toFixed(4));
+      visual.style.setProperty('--journey-width', `${values.width}px`);
+      visual.style.setProperty('--journey-rx', `${values.rx.toFixed(2)}deg`);
+      visual.style.setProperty('--journey-ry', `${values.ry.toFixed(2)}deg`);
+      visual.style.setProperty('--journey-opacity', values.opacity.toFixed(4));
+      visual.style.setProperty('--journey-glow', values.glow.toFixed(4));
+    }
+
+    function animatePresentation(time) {
+      motionFrame = 0;
+      if (disposed || !presentation.target) return;
+      if (!presentation.current) presentation.current = { ...presentation.target };
+      const elapsed = presentation.lastTime ? Math.min(.05, (time - presentation.lastTime) / 1000) : .016;
+      presentation.lastTime = time;
+      const amount = 1 - Math.exp(-18 * elapsed);
+      let settled = true;
+      const next = {};
+      Object.keys(presentation.target).forEach((key) => {
+        const value = presentation.current[key] + (presentation.target[key] - presentation.current[key]) * amount;
+        next[key] = value;
+        if (Math.abs(presentation.target[key] - value) > .002) settled = false;
+      });
+      if (settled) presentation.current = { ...presentation.target };
+      else presentation.current = next;
+      writePresentation(presentation.current);
+      if (!settled) motionFrame = window.requestAnimationFrame(animatePresentation);
+    }
+
+    function schedulePresentation() {
+      if (!motionFrame) motionFrame = window.requestAnimationFrame(animatePresentation);
+    }
 
     function applyJourney() {
       frame = 0;
@@ -224,14 +261,17 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
-      visual.style.setProperty('--journey-x', `${x}%`);
-      visual.style.setProperty('--journey-y', `${y}%`);
-      visual.style.setProperty('--journey-scale', scale.toFixed(3));
-      visual.style.setProperty('--journey-width', `${journeyWidth}px`);
-      visual.style.setProperty('--journey-rx', `${state.rx.toFixed(2)}deg`);
-      visual.style.setProperty('--journey-ry', `${state.ry.toFixed(2)}deg`);
-      visual.style.setProperty('--journey-opacity', opacity.toFixed(3));
-      visual.style.setProperty('--journey-glow', state.glow.toFixed(3));
+      presentation.target = {
+        x,
+        y,
+        scale,
+        width: journeyWidth,
+        rx: state.rx,
+        ry: state.ry,
+        opacity,
+        glow: state.glow,
+      };
+      schedulePresentation();
       visual.classList.toggle('is-over-product', Boolean(activeProduct));
       visual.classList.toggle('is-docked', dockStarBoy);
       visual.classList.toggle('is-between-scenes', betweenScenes);
@@ -282,6 +322,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
     return () => {
       disposed = true;
       if (frame) window.cancelAnimationFrame(frame);
+      if (motionFrame) window.cancelAnimationFrame(motionFrame);
       window.removeEventListener('scroll', scheduleJourney);
       window.removeEventListener('resize', scheduleJourney);
       reducedMotion.removeEventListener?.('change', handleMotionPreference);
