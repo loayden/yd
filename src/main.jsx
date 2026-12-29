@@ -114,6 +114,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
     let frame = 0;
     let disposed = false;
     const productCards = [...root.querySelectorAll('.product-card')];
+    const storySection = root.querySelector('#story');
     const starBoyTarget = productCards.map((card) => ({
       card,
       image: card.querySelector('.product-image'),
@@ -131,6 +132,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const state = interpolateBottleJourney(progress);
       const rawScrollYaw = progress * Math.PI * 2;
       const starBounds = starBoyTarget?.image?.getBoundingClientRect();
+      const storyBounds = storySection?.getBoundingClientRect();
       const clamp01 = (value) => Math.min(1, Math.max(0, value));
       const smooth = (value) => value * value * (3 - 2 * value);
       // Use the product image's live viewport rect as the single target. The
@@ -147,6 +149,13 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const approachProgress = starBounds
         ? clamp01((window.scrollY - transitionStartScroll) / Math.max(cardArrivalScroll - transitionStartScroll, 1))
         : 0;
+      const storyEnter = storyBounds
+        ? clamp01((window.innerHeight * .86 - storyBounds.top) / (window.innerHeight * .32))
+        : 0;
+      const storyExit = storyBounds
+        ? clamp01(storyBounds.bottom / (window.innerHeight * .32))
+        : 0;
+      const storyBlend = Math.min(storyEnter, storyExit);
       const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .65)) : 0;
       const approachBlend = smooth(approachProgress);
       const leaveBlend = smooth(leaveProgress);
@@ -208,7 +217,10 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       // the card artwork. It stays fully visible while leaving for the dock.
       const opacity = cardReached || leaveProgress > 0
         ? 1
-        : Math.max(.16, 1 - .84 * approachBlend);
+        : Math.min(
+          Math.max(.16, 1 - .84 * approachBlend),
+          1 - .78 * storyBlend,
+        );
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
