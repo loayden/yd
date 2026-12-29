@@ -32,6 +32,7 @@ function StarBoyBottle({ geometries, materials }) {
   const bottleRef = useRef(null);
   const pose = useRef({ yaw: 0, pitch: 0 });
   const scratch = useRef(new THREE.Euler(0, 0, 0, 'XYZ'));
+  const coarsePointer = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
 
   useFrame((state, delta) => {
     const group = bottleRef.current;
@@ -71,7 +72,7 @@ function StarBoyBottle({ geometries, materials }) {
     p.pitch += (j.targetPitch - p.pitch) * follow;
 
     const interactive = j.mode === 'docked' || j.mode === 'product';
-    const idleSway = j.reduced
+    const idleSway = j.reduced || coarsePointer
       ? 0
       : j.mode === 'docked'
         ? Math.sin(t * 0.62) * 0.085
@@ -82,7 +83,7 @@ function StarBoyBottle({ geometries, materials }) {
 
     const basePitch = j.rx * DEG;
     const baseYaw = j.scrollYaw + j.ry * DEG;
-    const bob = j.reduced ? 0 : j.mode === 'docked' ? Math.sin(t * 0.8) * 0.006 : Math.sin(t * 0.58) * 0.009;
+    const bob = j.reduced || coarsePointer ? 0 : j.mode === 'docked' ? Math.sin(t * 0.8) * 0.006 : Math.sin(t * 0.58) * 0.009;
 
     scratch.current.set(
       Math.max(-0.68, Math.min(0.68, basePitch * 0.85 + p.pitch + tiltPitch)),
