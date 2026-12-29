@@ -622,8 +622,17 @@ function Home({ onNavigate, onOpenProduct, onAddToBag }) {
 
 function ProductCard({ product, index, onOpen, onAdd, featured = false }) {
   const revealRef = useReveal();
+  function handleImagePointerMove(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.style.setProperty('--spot-x', `${((event.clientX - rect.left) / rect.width) * 100}%`);
+    event.currentTarget.style.setProperty('--spot-y', `${((event.clientY - rect.top) / rect.height) * 100}%`);
+  }
+  function resetImageSpot(event) {
+    event.currentTarget.style.removeProperty('--spot-x');
+    event.currentTarget.style.removeProperty('--spot-y');
+  }
   return <article ref={revealRef} style={{ '--reveal-delay': `${Math.min(index, 7) * 45}ms` }} className={`product-card reveal-on-scroll ${featured ? `featured-card featured-card-${index + 1}` : ''}`}>
-    <button className="product-image-wrap" onClick={() => onOpen(product)} aria-label={`View ${product.name}`}>
+    <button className="product-image-wrap" onPointerMove={handleImagePointerMove} onPointerLeave={resetImageSpot} onClick={() => onOpen(product)} aria-label={`View ${product.name}`}>
       <div className={`product-image product-image-${product.accent}`}><img src={product.image} alt={`${product.name} fragrance bottle`} loading={featured ? 'eager' : 'lazy'} decoding="async" /><span className="product-index">{String(index + 1).padStart(2, '0')}</span><span className="product-quick">View fragrance <Icon name="arrow" size={14} /></span></div>
     </button>
     <div className="product-info"><div><p className="product-kind">{product.collection} · {product.kind}</p><h3>{product.name}</h3><p className="product-notes">Inspired by {product.inspiredBy}</p></div><div className="product-purchase"><span>From {formatPrice(product.price)}</span><small>50 ml</small><button onClick={() => onAdd(product)} aria-label={`Add ${product.name} to bag`}><Icon name="plus" size={15} /></button></div></div>
@@ -671,12 +680,28 @@ function Contact() {
 
 function ScrollProgress() {
   const [progress, setProgress] = useState(0);
+  const [scene, setScene] = useState('the ritual');
   useEffect(() => {
     let frame = 0;
     const update = () => {
       frame = 0;
       const max = document.documentElement.scrollHeight - window.innerHeight;
       setProgress(max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0);
+      const scenes = [...document.querySelectorAll('[data-journey-scene]')];
+      const current = scenes.reduce((active, element) => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.top <= window.innerHeight * .48 ? element.dataset.journeyScene : active;
+      }, 'hero');
+      const names = {
+        hero: 'the ritual',
+        story: 'our point of view',
+        collection: 'the edit',
+        ritual: 'room for mystery',
+        notes: 'the atmosphere',
+        atelier: 'the atelier',
+        final: 'the correspondence',
+      };
+      setScene(names[current] || 'the ritual');
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     update();
@@ -688,7 +713,7 @@ function ScrollProgress() {
       window.removeEventListener('resize', schedule);
     };
   }, []);
-  return <div className="home-scroll-rail" aria-hidden="true"><span className="home-scroll-line"><i style={{ transform: `scaleY(${progress})` }} /></span><span className="home-scroll-label">Y&amp;D / the ritual</span></div>;
+  return <div className="home-scroll-rail" aria-hidden="true"><span className="home-scroll-line"><i style={{ transform: `scaleY(${progress})` }} /></span><span className="home-scroll-label">Y&amp;D / {scene}</span></div>;
 }
 
 function ProductPanel({ product, onClose, onAdd }) {
