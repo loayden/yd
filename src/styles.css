@@ -78,9 +78,9 @@ h1 em, h2 em, .display-small em { font-style: italic; font-weight: 400; }
 .hero-art-caption em { color: var(--copper); }
 .bottle-stage { position: relative; z-index: 2; width: 1px; height: 1px; perspective: 1200px; transform: translateY(2%); }
 .bottle-journey { position: fixed; z-index: 4; inset: 0; pointer-events: none; opacity: var(--journey-opacity, 1); transition: opacity .45s ease; }
-.bottle-journey.is-over-product { opacity: 1; }
-.bottle-journey.is-docked { opacity: 1; }
-.bottle-journey.is-between-scenes { opacity: .18; }
+.bottle-journey.is-over-product { opacity: var(--journey-opacity, 1); }
+.bottle-journey.is-docked { opacity: var(--journey-opacity, 1); }
+.bottle-journey.is-between-scenes { opacity: var(--journey-opacity, .18); }
 .bottle-journey.is-docked .journey-bottle-frame { filter: drop-shadow(0 10px 8px rgba(0,0,0,.28)); }
 .bottle-journey.is-docked .journey-glow { top: auto; right: 10px; bottom: 5px; left: auto; width: 120px; }
 .bottle-journey.is-docked .journey-specular { display: none; }

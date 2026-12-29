@@ -131,14 +131,21 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const state = interpolateBottleJourney(progress);
       journeyState.scrollYaw = progress * Math.PI * 2;
       const starBounds = starBoyTarget?.image?.getBoundingClientRect();
+      const clamp01 = (value) => Math.min(1, Math.max(0, value));
+      const smooth = (value) => value * value * (3 - 2 * value);
+      // Use the product image's live viewport rect as the single target. The
+      // bottle never switches to a second animation system or remounts: it
+      // interpolates from the journey curve into the card, holds there, then
+      // interpolates from that exact card position into the dock.
+      const approachProgress = starBounds ? clamp01((window.innerHeight - starBounds.top) / (window.innerHeight * .55)) : 0;
+      const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .65)) : 0;
+      const approachBlend = smooth(approachProgress);
+      const leaveBlend = smooth(leaveProgress);
       const overStarBoy = Boolean(starBounds && starBounds.bottom > window.innerHeight * .2 && starBounds.top < window.innerHeight * .82);
-      const dockStarBoy = Boolean(starBounds && !overStarBoy && starBounds.bottom <= window.innerHeight * .82);
-      const approachProgress = starBounds
-        ? Math.min(1, Math.max(0, (window.innerHeight * 1.0 - starBounds.top) / (window.innerHeight * .18)))
-        : 0;
-      const approachingStarBoy = Boolean(!dockStarBoy && approachProgress > 0 && approachProgress < 1);
-      const imageBounds = starBounds && (overStarBoy || approachingStarBoy) ? starBounds : null;
-      const betweenScenes = Boolean(starBounds && !overStarBoy && !dockStarBoy && window.scrollY > window.innerHeight * .55 && !approachingStarBoy);
+      const dockStarBoy = leaveProgress > .98;
+      const approachingStarBoy = Boolean(approachProgress > 0 && leaveProgress === 0);
+      const cardTarget = starBounds && (approachProgress > 0 || leaveProgress > 0) ? starBounds : null;
+      const betweenScenes = Boolean(starBounds && !overStarBoy && !approachingStarBoy && !dockStarBoy && window.scrollY > window.innerHeight * .55);
       const activeProduct = overStarBoy ? starBoyTarget : null;
       const baseX = compactLayout.matches
         ? 50 + (state.x - 57) * (window.innerWidth <= 520 ? .55 : 1.05)
@@ -150,29 +157,30 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const dockHeight = dockWidth / .449;
       const dockX = ((window.innerWidth - (window.innerWidth <= 520 ? 14 : 22) - dockWidth * .5) / window.innerWidth) * 100;
       const dockY = ((window.innerHeight - (window.innerWidth <= 520 ? 14 : 20) - dockHeight * .5) / window.innerHeight) * 100;
-      const dockProgress = starBounds ? Math.min(1, Math.max(0, (window.innerHeight * .82 - starBounds.bottom) / (window.innerHeight * .28))) : 0;
-      const targetX = imageBounds ? ((imageBounds.left + imageBounds.width * .5) / window.innerWidth) * 100 : dockStarBoy ? dockX : baseX;
-      const targetY = imageBounds ? 52 : dockStarBoy ? dockY : baseY;
+      const cardX = cardTarget ? ((cardTarget.left + cardTarget.width * .5) / window.innerWidth) * 100 : baseX;
+      const cardY = cardTarget ? ((cardTarget.top + cardTarget.height * .5) / window.innerHeight) * 100 : baseY;
       const targetScale = window.innerWidth <= 520 ? .72 : .56;
-      const blend = overStarBoy ? 1 : approachingStarBoy ? approachProgress : dockStarBoy ? dockProgress : 0;
-      const x = baseX + (targetX - baseX) * blend;
-      const y = baseY + (52 - baseY) * blend;
       const baseScale = compactLayout.matches
         ? window.innerWidth <= 520 ? Math.min(.68, state.scale) : Math.min(.88, state.scale)
         : state.scale;
       const heroWidth = window.innerWidth <= 520 ? 250 : 430;
-      const journeyWidth = dockStarBoy ? (heroWidth + (dockWidth - heroWidth) * dockProgress) : heroWidth;
-      const scale = baseScale + (targetScale - baseScale) * (overStarBoy ? blend : 0);
+      const xToCard = baseX + (cardX - baseX) * approachBlend;
+      const yToCard = baseY + (cardY - baseY) * approachBlend;
+      const x = xToCard + (dockX - cardX) * leaveBlend;
+      const y = yToCard + (dockY - cardY) * leaveBlend;
+      const cardScale = baseScale + (targetScale - baseScale) * approachBlend;
+      const scale = cardScale + (1 - targetScale) * leaveBlend;
+      const journeyWidth = heroWidth + (dockWidth - heroWidth) * leaveBlend;
+      const opacity = state.opacity + (.14 - state.opacity) * approachBlend + (.72 - .14) * leaveBlend;
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
-      journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy ? 'approach' : 'hero';
+      journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
       visual.style.setProperty('--journey-x', `${x}%`);
-      visual.style.setProperty('--journey-y', `${imageBounds ? y : dockStarBoy ? (baseY + (targetY - baseY) * dockProgress) : y}%`);
-      visual.style.setProperty('--journey-scale', (dockStarBoy ? 1 : scale).toFixed(3));
+      visual.style.setProperty('--journey-y', `${y}%`);
+      visual.style.setProperty('--journey-scale', scale.toFixed(3));
       visual.style.setProperty('--journey-width', `${journeyWidth}px`);
       visual.style.setProperty('--journey-rx', `${state.rx.toFixed(2)}deg`);
       visual.style.setProperty('--journey-ry', `${state.ry.toFixed(2)}deg`);
-      const opacity = approachingStarBoy || overStarBoy ? .18 + .82 * blend : betweenScenes ? .18 : state.opacity;
       visual.style.setProperty('--journey-opacity', opacity.toFixed(3));
       visual.style.setProperty('--journey-glow', state.glow.toFixed(3));
       visual.classList.toggle('is-over-product', Boolean(activeProduct));
