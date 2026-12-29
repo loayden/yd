@@ -235,6 +235,9 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       visual.classList.toggle('is-over-product', Boolean(activeProduct));
       visual.classList.toggle('is-docked', dockStarBoy);
       visual.classList.toggle('is-between-scenes', betweenScenes);
+      visual.classList.toggle('is-approaching-card', approachingStarBoy && !cardReached);
+      visual.classList.toggle('is-card-pause', cardReached);
+      visual.classList.toggle('is-leaving-card', leaveProgress > 0);
       visual.dataset.productName = activeProduct?.product?.name || '';
     }
 
