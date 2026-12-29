@@ -159,7 +159,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
         : state.y;
       const dockWidth = window.innerWidth <= 520 ? 68 : 92;
       const dockHeight = dockWidth / .449;
-      const heroWidth = window.innerWidth <= 520 ? 250 : 430;
+      const heroWidth = window.innerWidth <= 520 ? 310 : 430;
       const dockX = ((window.innerWidth - (window.innerWidth <= 520 ? 14 : 22) - dockWidth * .5) / window.innerWidth) * 100;
       const dockY = ((window.innerHeight - (window.innerWidth <= 520 ? 14 : 20) - dockHeight * .5) / window.innerHeight) * 100;
       const photoScale = cardTarget
