@@ -141,7 +141,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       if (!presentation.current) presentation.current = { ...presentation.target };
       const elapsed = presentation.lastTime ? Math.min(.05, (time - presentation.lastTime) / 1000) : .016;
       presentation.lastTime = time;
-      const amount = 1 - Math.exp(-18 * elapsed);
+      const amount = 1 - Math.exp(-30 * elapsed);
       let settled = true;
       const next = {};
       Object.keys(presentation.target).forEach((key) => {
@@ -181,7 +181,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
         ? starDocumentTop - window.innerHeight * .45
         : 0;
       const transitionStartScroll = starBounds
-        ? Math.max(window.innerHeight * .55, cardArrivalScroll - window.innerHeight * 1.1)
+        ? Math.max(window.innerHeight * .55, cardArrivalScroll - window.innerHeight * .7)
         : 0;
       const approachProgress = starBounds
         ? clamp01((window.scrollY - transitionStartScroll) / Math.max(cardArrivalScroll - transitionStartScroll, 1))
@@ -193,7 +193,7 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
         ? clamp01(storyBounds.bottom / (window.innerHeight * .32))
         : 0;
       const storyBlend = Math.min(storyEnter, storyExit);
-      const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .65)) : 0;
+      const leaveProgress = starBounds ? clamp01((window.innerHeight * .38 - starBounds.bottom) / (window.innerHeight * .45)) : 0;
       const approachBlend = smooth(approachProgress);
       const leaveBlend = smooth(leaveProgress);
       // The product photograph is front-facing. Ease the continuous scroll
@@ -252,12 +252,14 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       // Fade only while travelling toward the card. Once the live card target
       // is reached, restore full visibility so the 3D bottle visibly replaces
       // the card artwork. It stays fully visible while leaving for the dock.
-      const opacity = cardReached || leaveProgress > 0
-        ? 1
-        : Math.min(
-          Math.max(.16, 1 - .84 * approachBlend),
-          1 - .78 * storyBlend,
-        );
+      const opacity = cardReached
+        ? .5
+        : leaveProgress > 0
+          ? 1
+          : Math.min(
+            Math.max(.16, 1 - .84 * approachBlend),
+            1 - .78 * storyBlend,
+          );
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
