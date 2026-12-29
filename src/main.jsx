@@ -1,0 +1,700 @@
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './styles.css';
+import { journeyState, resetJourneyInteraction } from './star-boy/journeyState.js';
+import { detectStageQuality, supportsWebGL2 } from './star-boy/capabilities.js';
+
+const LazyStarBoyStage = lazy(() => import('./star-boy/StarBoyStage.jsx'));
+
+class StarBoyErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error) {
+    this.props.onError?.(error);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+const asset = (file) => encodeURI(`/${file}`);
+const SIZE_PRICES = { '50 ml': 450, '100 ml': 750 };
+const formatPrice = (price) => `EGP ${Number(price).toLocaleString('en-US')}`;
+const JOURNEY_BOTTLE = asset('yd-signature-bottle-optimized.png');
+
+function useReveal() {
+  const ref = useRef(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+      node.classList.add('is-visible');
+      return undefined;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      node.classList.add('is-visible');
+      observer.unobserve(node);
+    }, { rootMargin: '0px 0px -10% 0px', threshold: 0 });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return ref;
+}
+
+const bottleJourneyFrames = [
+  { at: 0, x: 71, y: 54, scale: .9, rx: 0, ry: 0, opacity: 1, glow: .82 },
+  { at: .16, x: 84, y: 47, scale: .72, rx: -3, ry: -8, opacity: .96, glow: .62 },
+  { at: .31, x: 22, y: 76, scale: .44, rx: 3, ry: 7, opacity: .22, glow: .3 },
+  { at: .5, x: 72, y: 56, scale: .58, rx: -2, ry: -5, opacity: .7, glow: .58 },
+  { at: .68, x: 83, y: 67, scale: .42, rx: 2, ry: 6, opacity: .2, glow: .28 },
+  { at: .84, x: 27, y: 55, scale: .84, rx: -2, ry: -4, opacity: .96, glow: .76 },
+  { at: .94, x: 72, y: 65, scale: .28, rx: 0, ry: 2, opacity: .12, glow: .18 },
+  { at: 1, x: 72, y: 65, scale: .18, rx: 0, ry: 0, opacity: 0, glow: 0 },
+];
+
+function sampleBottleJourney(progress) {
+  const first = bottleJourneyFrames[0];
+  const last = bottleJourneyFrames[bottleJourneyFrames.length - 1];
+  if (progress <= first.at) return first;
+  if (progress >= last.at) return last;
+  for (let index = 1; index < bottleJourneyFrames.length; index += 1) {
+    const next = bottleJourneyFrames[index];
+    if (progress > next.at) continue;
+    const previous = bottleJourneyFrames[index - 1];
+    const localProgress = (progress - previous.at) / (next.at - previous.at);
+    const eased = localProgress * localProgress * (3 - 2 * localProgress);
+    return Object.fromEntries(Object.keys(previous).map((key) => [key, key === 'at' ? progress : previous[key] + (next[key] - previous[key]) * eased]));
+  }
+  return last;
+}
+
+function interpolateBottleJourney(progress) {
+  const state = { ...sampleBottleJourney(progress) };
+  // Hold a square-on hero pose through the initial viewport so the landing
+  // composition (progress ~0.06-0.09) is frontal, then ease the scroll turn in
+  // toward the .16 keyframe. Position, scale, opacity and glow keep following
+  // the original curve untouched so the frame stays registered to the layout.
+  if (progress < .16) {
+    const t = Math.min(1, Math.max(0, (progress - .10) / .06));
+    const turn = t * t * (3 - 2 * t);
+    state.rx = (state.rx || 0) * turn;
+    state.ry = (state.ry || 0) * turn;
+  }
+  return state;
+}
+
+function useBottleJourney(rootRef, visualRef, onOpenProduct) {
+  useEffect(() => {
+    const root = rootRef.current;
+    const visual = visualRef.current;
+    if (!root || !visual) return undefined;
+
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const compactLayout = window.matchMedia('(max-width: 900px)');
+    let frame = 0;
+    let disposed = false;
+    const productCards = [...root.querySelectorAll('.product-card')];
+    const starBoyTarget = productCards.map((card) => ({
+      card,
+      image: card.querySelector('.product-image'),
+      button: card.querySelector('.product-image-wrap'),
+      product: products.find((item) => item.name === card.querySelector('.product-info h3')?.textContent),
+    })).find(({ product }) => product?.id === products[0].id);
+
+    function applyJourney() {
+      frame = 0;
+      if (disposed || reducedMotion.matches) return;
+      const rect = root.getBoundingClientRect();
+      const travel = Math.max(rect.height - window.innerHeight * .24, 1);
+      const viewportPoint = window.innerHeight * .42;
+      const progress = Math.min(1, Math.max(0, (viewportPoint - rect.top) / travel));
+      const state = interpolateBottleJourney(progress);
+      const starBounds = starBoyTarget?.image?.getBoundingClientRect();
+      const overStarBoy = Boolean(starBounds && starBounds.bottom > window.innerHeight * .2 && starBounds.top < window.innerHeight * .82);
+      const dockStarBoy = Boolean(starBounds && !overStarBoy && starBounds.bottom <= window.innerHeight * .82);
+      const approachProgress = starBounds
+        ? Math.min(1, Math.max(0, (window.innerHeight * 1.0 - starBounds.top) / (window.innerHeight * .18)))
+        : 0;
+      const approachingStarBoy = Boolean(!dockStarBoy && approachProgress > 0 && approachProgress < 1);
+      const imageBounds = starBounds && (overStarBoy || approachingStarBoy) ? starBounds : null;
+      const betweenScenes = Boolean(starBounds && !overStarBoy && !dockStarBoy && window.scrollY > window.innerHeight * .55 && !approachingStarBoy);
+      const activeProduct = overStarBoy ? starBoyTarget : null;
+      const baseX = compactLayout.matches
+        ? 50 + (state.x - 57) * (window.innerWidth <= 520 ? .55 : 1.05)
+        : state.x;
+      const baseY = compactLayout.matches
+        ? window.innerWidth <= 520 ? Math.min(80, state.y + 24) : Math.min(72, state.y + 14)
+        : state.y;
+      const targetX = imageBounds ? ((imageBounds.left + imageBounds.width * .5) / window.innerWidth) * 100 : baseX;
+      const targetScale = window.innerWidth <= 520 ? .72 : .56;
+      const blend = overStarBoy ? 1 : approachProgress;
+      const x = baseX + (targetX - baseX) * blend;
+      const y = baseY + (52 - baseY) * blend;
+      const baseScale = compactLayout.matches
+        ? window.innerWidth <= 520 ? Math.min(.68, state.scale) : Math.min(.88, state.scale)
+        : state.scale;
+      const scale = baseScale + (targetScale - baseScale) * blend;
+      journeyState.rx = state.rx;
+      journeyState.ry = state.ry;
+      journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy ? 'approach' : 'hero';
+      visual.style.setProperty('--journey-x', `${x}%`);
+      visual.style.setProperty('--journey-y', `${y}%`);
+      visual.style.setProperty('--journey-scale', scale.toFixed(3));
+      visual.style.setProperty('--journey-rx', `${state.rx.toFixed(2)}deg`);
+      visual.style.setProperty('--journey-ry', `${state.ry.toFixed(2)}deg`);
+      const opacity = approachingStarBoy || overStarBoy ? .18 + .82 * blend : betweenScenes ? .18 : state.opacity;
+      visual.style.setProperty('--journey-opacity', opacity.toFixed(3));
+      visual.style.setProperty('--journey-glow', state.glow.toFixed(3));
+      visual.classList.toggle('is-over-product', Boolean(activeProduct));
+      visual.classList.toggle('is-docked', dockStarBoy);
+      visual.classList.toggle('is-between-scenes', betweenScenes);
+      visual.dataset.productName = activeProduct?.product?.name || '';
+    }
+
+    function scheduleJourney() {
+      if (frame || reducedMotion.matches) return;
+      frame = window.requestAnimationFrame(applyJourney);
+    }
+
+    journeyState.reduced = reducedMotion.matches;
+    if (reducedMotion.matches) {
+      journeyState.rx = 0;
+      journeyState.ry = 0;
+      journeyState.mode = 'hero';
+      visual.classList.add('is-reduced');
+    } else {
+      visual.classList.remove('is-reduced');
+      applyJourney();
+      window.addEventListener('scroll', scheduleJourney, { passive: true });
+      window.addEventListener('resize', scheduleJourney);
+    }
+
+    const resizeObserver = 'ResizeObserver' in window ? new ResizeObserver(scheduleJourney) : null;
+    resizeObserver?.observe(root);
+
+    function handleMotionPreference(event) {
+      journeyState.reduced = event.matches;
+      if (event.matches) {
+        journeyState.rx = 0;
+        journeyState.ry = 0;
+        journeyState.mode = 'hero';
+        visual.classList.add('is-reduced');
+        visual.style.removeProperty('--journey-opacity');
+      } else {
+        visual.classList.remove('is-reduced');
+        applyJourney();
+      }
+    }
+    reducedMotion.addEventListener?.('change', handleMotionPreference);
+    compactLayout.addEventListener?.('change', scheduleJourney);
+
+    return () => {
+      disposed = true;
+      if (frame) window.cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', scheduleJourney);
+      window.removeEventListener('resize', scheduleJourney);
+      reducedMotion.removeEventListener?.('change', handleMotionPreference);
+      compactLayout.removeEventListener?.('change', scheduleJourney);
+      resizeObserver?.disconnect();
+    };
+  }, [rootRef, visualRef]);
+}
+
+function useDialogFocus(open, onClose) {
+  const dialogRef = useRef(null);
+  const closeRef = useRef(onClose);
+
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open || !dialogRef.current) return undefined;
+    const dialog = dialogRef.current;
+    const previous = document.activeElement;
+    const getFocusable = () => [...dialog.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+    const focusable = getFocusable();
+    window.requestAnimationFrame(() => focusable[0]?.focus());
+
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const currentFocusable = getFocusable();
+      if (!currentFocusable.length) return;
+      const first = currentFocusable[0];
+      const last = currentFocusable[currentFocusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previous instanceof HTMLElement) previous.focus();
+    };
+  }, [open]);
+
+  return dialogRef;
+}
+
+function useExitClose(onClose) {
+  const [closing, setClosing] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+
+  function close() {
+    if (closing) return;
+    setClosing(true);
+    timerRef.current = window.setTimeout(onClose, 260);
+  }
+
+  return { closing, close };
+}
+
+const products = [
+  ['star-boy', 'STAR BOY', 'Men', 'Jean Paul Gaultier Ultra Male', ['Pear', 'Lavender', 'Mint', 'Bergamot', 'Lemon'], 'WhatsApp Image 2026-12-21 at 03.29.44.jpeg'],
+  ['james-bond', 'JAMES BOND', 'Men', 'Jean Paul Gaultier Le Male Elixir', ['Lavender', 'Mint', 'Vanilla', 'Benzoin', 'Honey', 'Tonka bean', 'Tobacco'], 'WhatsApp Image 2026-12-21 at 03.29.45.jpeg'],
+  ['noire', 'NOIRÉ', 'Men', 'Bleu de Chanel', ['Grapefruit', 'Lemon', 'Mint', 'Pink pepper', 'Ginger', 'Nutmeg', 'Jasmine'], 'WhatsApp Image 2026-12-21 at 03.29.45 (2).jpeg'],
+  ['call-me', 'CALL ME', 'Men', 'Valentino Born in Roma Intense', ['Vanilla', 'Bergamot', 'Lavender', 'Cinnamon', 'Vetiver'], 'WhatsApp Image 2026-12-21 at 03.29.45 (1).jpeg'],
+  ['anchor', 'ANCHOR', 'Men', 'YSL Y', ['Apple', 'Ginger', 'Bergamot', 'Sage', 'Juniper berries', 'Geranium'], 'WhatsApp Image 2026-12-21 at 03.29.46.jpeg'],
+  ['aura', 'AURA', 'Men', 'Dior Homme Intense', ['Lavender', 'Iris', 'Ambrette', 'Pear', 'Virginia cedar', 'Vetiver'], 'WhatsApp Image 2026-12-21 at 03.29.46 (1).jpeg'],
+  ['heat', 'HEAT', 'Men', 'Emporio Armani Stronger With You', ['Cardamom', 'Pink pepper', 'Mint', 'Violet leaf', 'Pineapple', 'Sage', 'Lavender'], 'WhatsApp Image 2026-12-21 at 03.29.46 (2).jpeg'],
+  ['afterparty', 'AFTERPARTY', 'Men', 'Versace Eros', ['Mint', 'Lemon', 'Green apple', 'Tonka bean', 'Geranium', 'Ambroxan'], 'WhatsApp Image 2026-12-21 at 03.29.46 (3).jpeg'],
+  ['goldy', 'GOLDY', 'Women', 'Burberry Gold', ['Bergamot', 'Golden apple', 'Rose', 'Jasmine', 'Vanilla', 'Amber', 'Musk'], 'WhatsApp Image 2026-12-21 at 03.29.50.jpeg'],
+  ['freedom', 'FREEDOM', 'Women', 'YSL Libre', ['Lavender', 'Mandarin orange', 'Black currant', 'Petitgrain', 'Orange blossom', 'Jasmine'], 'WhatsApp Image 2026-12-21 at 03.29.49.jpeg'],
+  ['sexy', 'SEXY', 'Women', 'Jean Paul Gaultier La Belle', ['Lavender', 'Cardamom', 'Bergamot', 'Artemisia', 'Cinnamon', 'Orange blossom'], 'WhatsApp Image 2026-12-21 at 03.29.51.jpeg'],
+  ['after-dark', 'AFTER DARK', 'Women', 'YSL Black Opium', ['Cherry', 'Green mandarin', 'Jasmine', 'Orange blossom', 'Black tea', 'Vanilla', 'Coffee'], 'WhatsApp Image 2026-12-21 at 03.29.51 (4).jpeg'],
+  ['roselle', 'ROSELLE', 'Women', 'Parfums de Marly Delina', ['Lychee', 'Rhubarb', 'Bergamot', 'Nutmeg', 'Turkish rose', 'Peony', 'Vanilla'], 'WhatsApp Image 2026-12-21 at 03.29.51 (1).jpeg'],
+  ['amora', 'AMORA', 'Women', 'Valentino Donna Born in Roma Intense', ['Bourbon vanilla', 'Amber', 'Blackcurrant', 'Jasmine', 'Benzoin', 'Ambergris'], 'WhatsApp Image 2026-12-21 at 03.29.51 (5).jpeg'],
+  ['irise', 'IRISÉ', 'Women', 'Prada Paradoxe', ['Pear', 'Tangerine', 'Bergamot', 'Orange blossom', 'Neroli', 'Jasmine sambac'], 'WhatsApp Image 2026-12-21 at 03.29.51 (2).jpeg'],
+  ['cream', 'CREAM', 'Unisex', 'Bianco Latte', ['Caramel', 'Coumarin', 'Honey', 'Vanilla', 'White musk'], 'WhatsApp Image 2026-12-21 at 03.29.48.jpeg'],
+  ['crystal-red', 'CRYSTAL RED', 'Unisex', 'Baccarat Rouge 540', ['Jasmine', 'Saffron', 'Cedarwood', 'Amber', 'Musk'], 'WhatsApp Image 2026-12-21 at 03.29.47 (1).jpeg'],
+  ['bourbon', 'BOURBON', 'Unisex', 'Khamrah Qahwa', ['Cinnamon', 'Cardamom', 'Coffee beans', 'Dates', 'Vanilla', 'Caramel'], 'WhatsApp Image 2026-12-21 at 03.29.47.jpeg'],
+].map(([id, name, collection, inspiredBy, notes, file]) => ({
+  id,
+  name,
+  collection,
+  category: collection.toLowerCase(),
+  price: SIZE_PRICES['50 ml'],
+  size: '50 ml',
+  kind: 'Eau de parfum',
+  notes,
+  inspiredBy,
+  description: `Y&D ${name} — inspired by ${inspiredBy}.`,
+  story: `A considered interpretation of ${inspiredBy}.`,
+  image: asset(file),
+  accent: collection === 'Women' ? 'chalk' : collection === 'Unisex' ? 'copper' : 'ink',
+  badge: collection,
+  detail: `Y&D ${name} is inspired by ${inspiredBy}. Explore the composition through its note structure, then choose the size that suits your ritual.`,
+}));
+
+const navItems = [
+  { label: 'The house', page: 'story' },
+  { label: 'Collection', page: 'collection' },
+  { label: 'Contact', page: 'contact' },
+];
+
+function Icon({ name, size = 18, stroke = 1.5 }) {
+  const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: stroke, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+  const paths = {
+    arrow: <><path d="M4 12h15" /><path d="m13 5 7 7-7 7" /></>,
+    arrowUp: <><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></>,
+    bag: <><path d="M5 8h14l-1 12H6L5 8Z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></>,
+    plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+    minus: <path d="M5 12h14" />,
+    close: <><path d="m6 6 12 12" /><path d="m18 6-12 12" /></>,
+    menu: <><path d="M4 7h16" /><path d="M4 12h16" /></>,
+    chevron: <path d="m6 9 6 6 6-6" />,
+    pin: <><circle cx="12" cy="10" r="3" /><path d="M18 10c0 5-6 10-6 10S6 15 6 10a6 6 0 1 1 12 0Z" /></>,
+    mail: <><rect x="3" y="5" width="18" height="14" rx="1" /><path d="m3 7 9 6 9-6" /></>,
+    instagram: <><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.4" cy="6.6" r=".8" fill="currentColor" stroke="none" /></>,
+  };
+  return <svg {...common}>{paths[name]}</svg>;
+}
+
+function Logo({ light = false, onHome }) {
+  return <button className={`logo ${light ? 'logo-light' : ''}`} onClick={onHome || (() => window.scrollTo({ top: 0, behavior: 'smooth' }))} aria-label="Y&D home">
+    <span className="logo-mark">Y&amp;D</span><span className="logo-sub">maison de parfum</span>
+  </button>;
+}
+
+function SiteNav({ page, onNavigate, bagCount, onBagOpen, menuOpen, setMenuOpen }) {
+  const [scrolled, setScrolled] = useState(() => window.scrollY > 24);
+  useEffect(() => {
+    const syncScroll = () => setScrolled(window.scrollY > 24);
+    window.addEventListener('scroll', syncScroll, { passive: true });
+    return () => window.removeEventListener('scroll', syncScroll);
+  }, []);
+  return <>
+    <header className={`site-nav ${page === 'home' ? 'nav-over-hero' : ''} ${scrolled ? 'nav-scrolled' : ''} ${menuOpen ? 'menu-open' : ''}`}>
+      <Logo onHome={() => onNavigate('home')} />
+      <nav className="desktop-nav" aria-label="Primary navigation">
+        <button className={page === 'home' ? 'active' : ''} onClick={() => onNavigate('home')}>Home</button>
+        {navItems.map((item) => <button key={item.label} className={page === item.page ? 'active' : ''} onClick={() => onNavigate(item.page)}>{item.label}</button>)}
+      </nav>
+      <div className="nav-actions">
+        <span className="nav-location">EG / EN</span>
+        <button className="bag-button" onClick={onBagOpen} aria-label={`Shopping bag, ${bagCount} items`}><span>Bag</span><span className="bag-count">{bagCount}</span></button>
+        <button className="mobile-menu-button" onClick={() => setMenuOpen(!menuOpen)} aria-label={menuOpen ? 'Close menu' : 'Open menu'} aria-expanded={menuOpen} aria-controls="mobile-navigation"><Icon name={menuOpen ? 'close' : 'menu'} size={21} /></button>
+      </div>
+    </header>
+    <div id="mobile-navigation" className={`mobile-menu ${menuOpen ? 'open' : ''}`} role="navigation" aria-label="Mobile navigation" aria-hidden={!menuOpen}>
+      <div className="mobile-menu-inner">
+        <p className="eyebrow">Navigation / Y&amp;D</p>
+        <button tabIndex={menuOpen ? 0 : -1} onClick={() => { onNavigate('home'); setMenuOpen(false); }}>Home <Icon name="arrow" /></button>
+        {navItems.map((item) => <button tabIndex={menuOpen ? 0 : -1} key={item.label} onClick={() => { onNavigate(item.page); setMenuOpen(false); }}>{item.label} <Icon name="arrow" /></button>)}
+      <div className="mobile-menu-footer"><span>Egypt · Online</span><span>Est. 2026</span></div>
+      </div>
+    </div>
+  </>;
+}
+
+function Button({ children, onClick, variant = 'dark', type = 'button', className = '' }) {
+  return <button type={type} className={`button button-${variant} ${className}`} onClick={onClick}>{children}</button>;
+}
+
+function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
+  useBottleJourney(rootRef, visualRef, onOpenProduct);
+  const [stage, setStage] = useState('idle');
+  const [quality, setQuality] = useState('high');
+
+  useEffect(() => {
+    let cancelled = false;
+    let idleId = null;
+    let timer = null;
+
+    function startStage() {
+      if (cancelled) return;
+      if (!supportsWebGL2()) {
+        setStage('fallback');
+        return;
+      }
+      setQuality(detectStageQuality());
+      setStage('loading');
+    }
+
+    if ('requestIdleCallback' in window) {
+      idleId = window.requestIdleCallback(startStage, { timeout: 900 });
+    } else {
+      timer = window.setTimeout(startStage, 320);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleId !== null && 'cancelIdleCallback' in window) window.cancelIdleCallback(idleId);
+      if (timer) window.clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => () => {
+    journeyState.ready = false;
+    resetJourneyInteraction();
+  }, []);
+
+  const has3d = stage === 'ready';
+
+  return <div className="bottle-journey" ref={visualRef}>
+    <div className="journey-glow" />
+    <div className={`journey-bottle-frame ${has3d ? 'has-3d' : ''}`}>
+      <button className="journey-product-link" aria-label="Open STAR BOY fragrance" onClick={() => onOpenProduct(products[0])}>
+        <img src={JOURNEY_BOTTLE} alt="STAR BOY perfume bottle" width="2400" height="1500" decoding="async" fetchPriority="high" />
+      </button>
+      <div className={`journey-canvas-layer ${stage === 'loading' || stage === 'ready' ? 'is-mounted' : ''} ${has3d ? 'is-ready' : ''}`}>
+        {(stage === 'loading' || stage === 'ready') && <StarBoyErrorBoundary onError={() => { journeyState.ready = false; setStage('fallback'); }}>
+          <Suspense fallback={null}>
+            <LazyStarBoyStage quality={quality} onReady={() => { journeyState.ready = true; setStage('ready'); }} />
+          </Suspense>
+        </StarBoyErrorBoundary>}
+      </div>
+      <button className="journey-3d-hit" tabIndex={-1} aria-hidden="true" onClick={() => onOpenProduct(products[0])} />
+      <span className="journey-specular" />
+    </div>
+    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
+  </div>;
+}
+
+function Home({ onNavigate, onOpenProduct, onAddToBag }) {
+  const journeyRef = useRef(null);
+  const journeyVisualRef = useRef(null);
+  const [joined, setJoined] = useState(false);
+  const featured = products.slice(0, 3);
+  const manifestoRef = useReveal();
+  const featuredRef = useReveal();
+  const interludeRef = useReveal();
+  const notesRef = useReveal();
+  const craftRef = useReveal();
+  const newsletterRef = useReveal();
+
+  function handlePointerMove(event) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = Math.max(-1, Math.min(1, ((event.clientX - rect.left) / rect.width - 0.5) * 2));
+    const y = Math.max(-1, Math.min(1, ((event.clientY - rect.top) / rect.height - 0.5) * 2));
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      journeyState.pointerX = 0;
+      journeyState.pointerY = 0;
+      return;
+    }
+    journeyState.pointerX = x;
+    journeyState.pointerY = y;
+    journeyVisualRef.current?.style.setProperty('--journey-pointer-rx', `${y * -2.8}deg`);
+    journeyVisualRef.current?.style.setProperty('--journey-pointer-ry', `${x * 2.8}deg`);
+  }
+
+  function resetPointerTilt() {
+    journeyState.pointerX = 0;
+    journeyState.pointerY = 0;
+    journeyVisualRef.current?.style.setProperty('--journey-pointer-rx', '0deg');
+    journeyVisualRef.current?.style.setProperty('--journey-pointer-ry', '0deg');
+  }
+
+  return <main ref={journeyRef} className="home-page">
+    <BottleJourney rootRef={journeyRef} visualRef={journeyVisualRef} onOpenProduct={onOpenProduct} />
+    <section className="hero" id="home" data-journey-scene="hero" onPointerMove={handlePointerMove} onPointerLeave={resetPointerTilt}>
+      <div className="hero-atmosphere" />
+      <div className="hero-grain" />
+      <div className="hero-grid">
+        <div className="hero-copy reveal-up">
+          <p className="eyebrow eyebrow-light"><span className="eyebrow-dot" /> No. 01 / eau de parfum</p>
+          <h1>Made for the<br /><em>afterglow.</em></h1>
+          <p className="hero-lede">Y&amp;D is a study in atmosphere — fragrances composed for the moments that linger after the room has emptied.</p>
+          <div className="hero-actions"><Button variant="light" onClick={() => onNavigate('collection')}>Discover the collection <Icon name="arrow" size={16} /></Button><button className="text-link light-link" onClick={() => document.getElementById('story')?.scrollIntoView({ behavior: 'smooth' })}>Enter the world <Icon name="arrow" size={16} /></button></div>
+          <div className="hero-footnote"><span>Independent fragrance house</span><span>Egypt · Online</span></div>
+        </div>
+        <div className="hero-art">
+          <div className="hero-art-caption">The first impression<br /><em>is not the last.</em></div>
+          <div className="bottle-stage" aria-hidden="true" />
+          <div className="hero-art-index"><span>01</span><i /> <span>18</span></div>
+          <div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" />
+        </div>
+      </div>
+      <div className="scroll-cue"><span>Scroll to explore</span><i /></div>
+    </section>
+
+    <section ref={manifestoRef} className="manifesto section-cream reveal-on-scroll" id="story" data-journey-scene="story">
+      <div className="section-rule"><span>01</span><span>Our point of view</span><span>2026 / ongoing</span></div>
+      <div className="manifesto-grid">
+        <p className="display-small">A quiet object.<br /><em>A lasting trace.</em></p>
+        <div className="manifesto-copy"><p>We make perfume for the space between the notes. For the memory that arrives before the name. Each composition is an invitation to slow down and notice what stays.</p><button className="text-link dark-link" onClick={() => onNavigate('story')}>Read the Y&amp;D story <Icon name="arrow" size={16} /></button></div>
+      </div>
+    </section>
+
+    <section ref={featuredRef} className="featured section-cream reveal-on-scroll" data-journey-scene="collection">
+      <div className="section-heading-row"><div><p className="eyebrow">02 / The edit</p><h2>The essential<br /><em>collection.</em></h2></div><button className="text-link dark-link" onClick={() => onNavigate('collection')}>View all fragrances <Icon name="arrow" size={16} /></button></div>
+      <div className="featured-grid">
+        {featured.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={onOpenProduct} onAdd={onAddToBag} featured />)}
+      </div>
+    </section>
+
+    <section ref={interludeRef} className="image-interlude reveal-on-scroll" aria-label="Y&amp;D fragrance ritual" data-journey-scene="ritual">
+      <div className="interlude-image" style={{ '--image': `url("${products[16].image}")` }} />
+      <div className="interlude-copy"><p className="eyebrow eyebrow-light">The Y&amp;D ritual</p><p className="display-small light-display">Leave a little<br /><em>room for mystery.</em></p><span className="interlude-mark">Y&amp;D / 001</span></div>
+    </section>
+
+    <section ref={notesRef} className="notes-section section-cream reveal-on-scroll" data-journey-scene="notes">
+      <div className="notes-intro"><p className="eyebrow">03 / A scent, in three acts</p><h2>Find your<br /><em>atmosphere.</em></h2><p>Every Y&amp;D composition is arranged like a small piece of music: an opening, a body, a memory.</p><button className="text-link dark-link" onClick={() => onNavigate('collection')}>Explore the collection <Icon name="arrow" size={16} /></button></div>
+      <div className="note-list">
+        <button onClick={() => onOpenProduct(products[0])}><span className="note-number">01</span><span><strong>Warm / incandescent</strong><small>For the after-hours · Star Boy</small></span><Icon name="arrow" size={18} /></button>
+        <button onClick={() => onOpenProduct(products[8])}><span className="note-number">02</span><span><strong>Soft / luminous</strong><small>For a golden hour · Goldy</small></span><Icon name="arrow" size={18} /></button>
+        <button onClick={() => onOpenProduct(products[15])}><span className="note-number">03</span><span><strong>Sweet / enveloping</strong><small>For slow evenings · Cream</small></span><Icon name="arrow" size={18} /></button>
+      </div>
+    </section>
+
+    <section ref={craftRef} className="craft-section reveal-on-scroll" data-journey-scene="atelier">
+      <div className="craft-image" style={{ '--image': `url("${products[17].image}")` }}><div className="craft-image-stamp">Raw material<br />/ study 04</div></div>
+      <div className="craft-copy"><p className="eyebrow">04 / In the atelier</p><h2>Concentration<br /><em>over noise.</em></h2><p>We work slowly, in small batches, with an edit of materials chosen for their texture and staying power. Nothing added for the sake of a louder first impression.</p><div className="craft-stats"><div><strong>20%</strong><span>fragrance concentration</span></div><div><strong>2 sizes</strong><span>50 ml and 100 ml</span></div></div><button className="text-link dark-link" onClick={() => onNavigate('story')}>Inside the atelier <Icon name="arrow" size={16} /></button></div>
+    </section>
+
+    <section ref={newsletterRef} className="newsletter section-cream reveal-on-scroll" data-journey-scene="final"><p className="eyebrow">The correspondence</p><h2>Notes from<br /><em>the quiet hours.</em></h2><p>Occasional letters on scent, objects and the art of paying attention.</p>{joined ? <div className="newsletter-success"><span>✓</span><p>You are on the list. The next note will find you.</p></div> : <form className="newsletter-form" onSubmit={(event) => { event.preventDefault(); setJoined(true); }}><label className="sr-only" htmlFor="newsletter-email">Email address</label><input id="newsletter-email" type="email" placeholder="Your email address" required /><button type="submit" aria-label="Join the correspondence"><Icon name="arrow" size={18} /></button></form>}</section>
+  </main>;
+}
+
+function ProductCard({ product, index, onOpen, onAdd, featured = false }) {
+  const revealRef = useReveal();
+  return <article ref={revealRef} style={{ '--reveal-delay': `${Math.min(index, 7) * 45}ms` }} className={`product-card reveal-on-scroll ${featured ? `featured-card featured-card-${index + 1}` : ''}`}>
+    <button className="product-image-wrap" onClick={() => onOpen(product)} aria-label={`View ${product.name}`}>
+      <div className={`product-image product-image-${product.accent}`}><img src={product.image} alt={`${product.name} fragrance bottle`} loading={featured ? 'eager' : 'lazy'} decoding="async" /><span className="product-index">{String(index + 1).padStart(2, '0')}</span><span className="product-quick">View fragrance <Icon name="arrow" size={14} /></span></div>
+    </button>
+    <div className="product-info"><div><p className="product-kind">{product.collection} · {product.kind}</p><h3>{product.name}</h3><p className="product-notes">Inspired by {product.inspiredBy}</p></div><div className="product-purchase"><span>From {formatPrice(product.price)}</span><small>50 ml</small><button onClick={() => onAdd(product)} aria-label={`Add ${product.name} to bag`}><Icon name="plus" size={15} /></button></div></div>
+  </article>;
+}
+
+function Collection({ onOpenProduct, onAddToBag }) {
+  const [filter, setFilter] = useState('All');
+  const filters = ['All', 'Men', 'Women', 'Unisex'];
+  const visible = products.filter((product) => filter === 'All' || product.collection === filter);
+  const heroRef = useReveal();
+  const toolbarRef = useReveal();
+  const gridRef = useReveal();
+  const noteRef = useReveal();
+  return <main className="collection-page section-cream">
+    <section ref={heroRef} className="collection-hero reveal-on-scroll"><div><p className="eyebrow">Collection / Y&amp;D</p><h1>Find your<br /><em>signature.</em></h1></div><p className="collection-intro">Eighteen considered fragrances across Men, Women and Unisex. Wear them alone, layer them freely, or let the day decide.</p></section>
+    <div ref={toolbarRef} className="collection-toolbar reveal-on-scroll"><div className="filter-tabs" role="tablist" aria-label="Filter fragrances">{filters.map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} role="tab" aria-selected={filter === item}>{item}</button>)}</div><span>{visible.length} fragrances</span></div>
+    <section ref={gridRef} className="collection-grid reveal-on-scroll">{visible.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={onOpenProduct} onAdd={onAddToBag} />)}</section>
+    <section ref={noteRef} className="collection-note reveal-on-scroll"><p className="eyebrow">A note on wear</p><p className="display-small">“The best fragrance does not announce itself.<br /><em>It changes the air around you.”</em></p><span>— Y&amp;D, maison de parfum</span></section>
+  </main>;
+}
+
+function Story({ onNavigate }) {
+  const heroRef = useReveal();
+  const introRef = useReveal();
+  const originRef = useReveal();
+  const splitRef = useReveal();
+  const quoteRef = useReveal();
+  const endRef = useReveal();
+  return <main className="story-page section-cream">
+    <section ref={heroRef} className="story-hero reveal-on-scroll"><div className="story-hero-image" style={{ '--image': `url("${products[12].image}")` }} /><div className="story-hero-copy"><p className="eyebrow">The house / A beginning</p><h1>Perfume for<br /><em>what remains.</em></h1></div></section>
+    <section ref={introRef} className="story-intro reveal-on-scroll"><p className="eyebrow">01 / The philosophy</p><div><p className="display-small">Y&amp;D began with a question:<br /><em>what if a fragrance could whisper?</em></p><p>Not to disappear. To make space for the wearer. We create intimate fragrances that reveal themselves in layers — a gesture here, a shadow there, a memory you cannot quite place.</p></div></section>
+    <section ref={originRef} className="story-origin reveal-on-scroll" aria-labelledby="story-origin-title"><div className="story-origin-copy"><p className="eyebrow">From the founders / The beginning</p><h2 id="story-origin-title">A thoughtful scent.<br /><em>A price that feels right.</em></h2><p>Y&amp;D began with two people searching for a fragrance that balanced quality with a more approachable price. That search became the house: an independent edit of scent interpretations, offered in 50 ml and 100 ml sizes for different ways of wearing fragrance.</p><span className="story-origin-signature">Y&amp;D / Maison de Parfum</span></div><figure className="story-origin-film"><video controls playsInline preload="none" poster={products[0].image} aria-label="Y&D founders sharing how the house began"><source src={asset('Y&D maison de parfume 2.mp4')} type="video/mp4" />Your browser does not support embedded video.</video><figcaption><span>The beginning, in their own words</span><span>01:09</span></figcaption></figure></section>
+    <section ref={splitRef} className="story-split reveal-on-scroll"><div className="story-split-image" style={{ '--image': `url("${products[5].image}")` }} /><div className="story-split-copy"><p className="eyebrow">02 / The material</p><h2>Texture is<br /><em>the message.</em></h2><p>We are drawn to materials with a point of view: saffron that glows like a coal, vetiver with the coolness of wet stone, woods that feel lived-in from the first breath. The palette is edited, but never flat.</p><div className="story-rule-list"><span>01 / Luminous</span><span>02 / Tactile</span><span>03 / Unhurried</span></div></div></section>
+    <section ref={quoteRef} className="story-quote reveal-on-scroll"><span>03 / A house in progress</span><p>“Scent is the most intimate form of architecture. It builds a room around the body.”</p><strong>— Y&amp;D atelier notes</strong></section>
+    <section ref={endRef} className="story-end reveal-on-scroll"><p className="eyebrow">04 / Continue the ritual</p><h2>Meet the<br /><em>collection.</em></h2><button className="text-link dark-link" onClick={() => onNavigate('collection')}>Discover Y&amp;D <Icon name="arrow" size={16} /></button></section>
+  </main>;
+}
+
+function Contact() {
+  const [sent, setSent] = useState(false);
+  const layoutRef = useReveal();
+  return <main className="contact-page section-cream"><div ref={layoutRef} className="contact-layout reveal-on-scroll"><div className="contact-intro"><p className="eyebrow">Contact / The correspondence</p><h1>Come say<br /><em>hello.</em></h1><p>Questions about a fragrance, a ritual, or an order? Our small team reads every note.</p><div className="contact-details"><span><Icon name="mail" size={16} /> Message us through the form</span><span><Icon name="pin" size={16} /> Egypt · Online orders</span><span><Icon name="instagram" size={16} /> Y&amp;D Fragrances</span></div></div><div className="contact-form-wrap">{sent ? <div className="contact-success"><span className="success-mark">✓</span><p className="eyebrow">Message received</p><h2>Thank you for<br /><em>writing in.</em></h2><p>We will be in touch within two working days.</p><button className="text-link dark-link" onClick={() => setSent(false)}>Send another note <Icon name="arrow" size={16} /></button></div> : <form className="contact-form" onSubmit={(event) => { event.preventDefault(); setSent(true); }}><label>Name<input required name="name" placeholder="Your name" /></label><label>Email<input required type="email" name="email" placeholder="you@example.com" /></label><label>How can we help?<select name="topic" defaultValue=""><option value="" disabled>Select a subject</option><option>Fragrance consultation</option><option>Order support</option><option>Press &amp; partnerships</option></select></label><label>Message<textarea required name="message" rows="5" placeholder="Tell us what is on your mind" /></label><Button type="submit" variant="dark">Send your note <Icon name="arrow" size={16} /></Button></form>}</div></div></main>;
+}
+
+function ProductPanel({ product, onClose, onAdd }) {
+  const [size, setSize] = useState(product.size);
+  const [quantity, setQuantity] = useState(1);
+  const { closing, close } = useExitClose(onClose);
+  const dialogRef = useDialogFocus(true, close);
+  const sizeOptions = ['50 ml', '100 ml'];
+  const activePrice = SIZE_PRICES[size] || product.price;
+  return <div className={`overlay-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label={`${product.name} details`}><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close product details" /><aside className="product-panel" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button><div className="panel-image" role="img" aria-label={`${product.name} fragrance bottle`} style={{ backgroundImage: `url(${product.image})` }}><span className="panel-image-label">Y&amp;D / {product.collection}</span></div><div className="panel-content"><div className="panel-heading"><div><p className="product-kind">{product.collection} · {product.kind}</p><h2>{product.name}</h2></div><span>{formatPrice(activePrice)}</span></div><p className="panel-description">{product.detail}</p><div className="note-pills">{product.notes.map((note) => <span key={note}>{note}</span>)}</div><div className="panel-section"><div className="panel-label"><span>Size</span><span>Delivery calculated at checkout</span></div><div className="size-options">{sizeOptions.map((option) => <button key={option} className={size === option ? 'selected' : ''} aria-pressed={size === option} onClick={() => setSize(option)}>{option} · {formatPrice(SIZE_PRICES[option])}</button>)}</div></div><div className="panel-buy"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity"><Icon name="minus" size={14} /></button><span aria-live="polite">{quantity}</span><button onClick={() => setQuantity(quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={14} /></button></div><Button onClick={() => { onAdd({ ...product, price: activePrice }, size, quantity); close(); }} variant="dark">Add to bag <Icon name="arrow" size={16} /></Button></div><div className="accordions"><details open><summary>The note structure <Icon name="chevron" size={15} /></summary><div className="accordion-body"><span><b>Opening</b>{product.notes[0]}</span><span><b>Heart</b>{product.notes[1]}</span><span><b>Base</b>{product.notes[2]}</span></div></details><details><summary>Shipping & returns <Icon name="chevron" size={15} /></summary><div className="accordion-body"><p>Delivery details and returns are confirmed at checkout.</p></div></details></div></div></aside></div>;
+}
+
+function BagDrawer({ bag, subtotal, onClose, onUpdate, onRemove, onCheckout }) {
+  const { closing, close } = useExitClose(onClose);
+  const dialogRef = useDialogFocus(true, close);
+  const { closing: checkoutClosing, close: closeCheckout } = useExitClose(onCheckout);
+  return <div className={`overlay-root ${closing || checkoutClosing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Shopping bag"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close shopping bag" /><aside className="bag-drawer" ref={dialogRef}><div className="drawer-head"><div><p className="eyebrow">Your selection</p><h2>Shopping bag <span>{bag.length ? `(${bag.reduce((sum, item) => sum + item.quantity, 0)})` : ''}</span></h2></div><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button></div>{bag.length === 0 ? <div className="empty-bag"><div className="empty-circle"><Icon name="bag" size={24} /></div><h3>Your bag is quiet.</h3><p>It is waiting for something with a little atmosphere.</p><button className="text-link dark-link" onClick={close}>Continue exploring <Icon name="arrow" size={16} /></button></div> : <><div className="bag-items">{bag.map((item) => <div className="bag-item" key={`${item.id}-${item.size}`}><div className="bag-item-image" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><div className="bag-item-info"><div className="bag-item-top"><div><p>{item.collection} · {item.kind}</p><h3>{item.name}</h3><span>{item.size}</span></div><button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><Icon name="close" size={15} /></button></div><div className="bag-item-bottom"><div className="quantity"><button onClick={() => onUpdate(item.id, item.size, item.quantity - 1)} aria-label="Decrease quantity"><Icon name="minus" size={13} /></button><span aria-live="polite">{item.quantity}</span><button onClick={() => onUpdate(item.id, item.size, item.quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={13} /></button></div><strong>{formatPrice(item.price * item.quantity)}</strong></div></div></div>)}</div><div className="drawer-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Shipping and taxes calculated at checkout.</p><Button variant="dark" onClick={closeCheckout}>Continue to checkout <Icon name="arrow" size={16} /></Button></div></>}</aside></div>;
+}
+
+function CheckoutModal({ bag, subtotal, onClose, onComplete }) {
+  const [complete, setComplete] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const { closing, close } = useExitClose(onClose);
+  const dialogRef = useDialogFocus(true, close);
+  const orderNumber = useMemo(() => `YD-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`, []);
+  function submit(event) {
+    event.preventDefault();
+    setLoading(true);
+    window.setTimeout(() => { setLoading(false); setComplete(true); onComplete(); }, 650);
+  }
+  return <div className={`overlay-root checkout-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Checkout"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close checkout" /><div className="checkout-modal" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button>{complete ? <div className="order-confirmation"><span className="success-mark">✓</span><p className="eyebrow">Order confirmed</p><h2>Thank you for<br /><em>choosing Y&amp;D.</em></h2><p>Your fragrance is being prepared with care. A confirmation has been sent to your inbox.</p><span className="order-number">Order {orderNumber}</span><button className="text-link dark-link" onClick={close}>Return to the house <Icon name="arrow" size={16} /></button></div> : <div className="checkout-grid"><div className="checkout-form-column"><div className="checkout-head"><p className="eyebrow">Y&amp;D / Secure checkout</p><h2>Make it<br /><em>yours.</em></h2></div><form className="checkout-form" onSubmit={submit}><div className="checkout-step"><span>01</span><div><h3>Contact</h3><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" /></label></div></div><div className="checkout-step"><span>02</span><div><h3>Delivery</h3><div className="field-row"><label>First name<input required autoComplete="given-name" placeholder="First name" /></label><label>Last name<input required autoComplete="family-name" placeholder="Last name" /></label></div><label>Address<input required autoComplete="street-address" placeholder="Street address" /></label><div className="field-row"><label>City<input required autoComplete="address-level2" placeholder="City" /></label><label>Postal code<input required autoComplete="postal-code" inputMode="numeric" placeholder="11511" /></label></div><label>Country<select autoComplete="country" defaultValue="Egypt"><option>Egypt</option><option>United States</option><option>United Kingdom</option><option>France</option></select></label></div></div><div className="checkout-step"><span>03</span><div><h3>Payment</h3><label>Card number<input required inputMode="numeric" autoComplete="cc-number" pattern="[0-9 ]{12,19}" maxLength="19" placeholder="••••  ••••  ••••  2026" /></label><div className="field-row"><label>Expiry<input required inputMode="numeric" autoComplete="cc-exp" pattern="[0-9]{2}(-|/)?[0-9]{2,4}" placeholder="MM / YY" /></label><label>CVC<input required inputMode="numeric" autoComplete="cc-csc" pattern="[0-9]{3,4}" maxLength="4" placeholder="123" /></label></div></div></div><Button type="submit" variant="dark">{loading ? 'Preparing your order…' : `Place order · ${formatPrice(subtotal)}`} <Icon name="arrow" size={16} /></Button></form></div><div className="checkout-summary"><p className="eyebrow">Your selection</p><div className="checkout-summary-items">{bag.map((item) => <div key={`${item.id}-${item.size}`}><div className="summary-thumb" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><span><strong>{item.name}</strong><small>{item.size} · Qty {item.quantity}</small></span><b>{formatPrice(item.price * item.quantity)}</b></div>)}</div><div className="summary-totals"><span>Subtotal <b>{formatPrice(subtotal)}</b></span><span>Shipping <b>Calculated at checkout</b></span><span className="total-line">Total <b>{formatPrice(subtotal)}</b></span></div><p className="secure-note">Your payment is encrypted and secure.</p></div></div>}</div></div>;
+}
+
+function Footer({ onNavigate }) {
+  return <footer className="site-footer"><div className="footer-top"><div><Logo light onHome={() => onNavigate('home')} /><p className="footer-tagline">Fragrance for the<br /><em>afterglow.</em></p></div><div className="footer-links"><div><span>Explore</span><button onClick={() => onNavigate('collection')}>Collection</button><button onClick={() => onNavigate('story')}>The house</button><button onClick={() => onNavigate('contact')}>Contact</button></div><div><span>Visit</span><p>Egypt<br />Online orders</p><p>Every day / Online</p></div><div><span>Follow</span><a href="https://instagram.com" target="_blank" rel="noreferrer">Instagram</a><a href="mailto:hello@ydfragrances.com">Correspondence</a></div></div></div><div className="footer-bottom"><span>© 2026 Y&amp;D Fragrances</span><span>Independent fragrance house</span><button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Back to top <Icon name="arrowUp" size={14} /></button></div></footer>;
+}
+
+function pageFromLocation() {
+  const hash = window.location.hash.replace('#', '');
+  return ['collection', 'story', 'contact'].includes(hash) ? hash : 'home';
+}
+
+function App() {
+  const [page, setPage] = useState(pageFromLocation);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [toast, setToast] = useState('');
+  const [bag, setBag] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('yd-bag') || '[]'); } catch { return []; }
+  });
+  const bagCount = bag.reduce((sum, item) => sum + item.quantity, 0);
+  const subtotal = useMemo(() => bag.reduce((sum, item) => sum + item.price * item.quantity, 0), [bag]);
+
+  useEffect(() => { localStorage.setItem('yd-bag', JSON.stringify(bag)); }, [bag]);
+  useEffect(() => {
+    document.body.classList.toggle('no-scroll', Boolean(selectedProduct || bagOpen || checkoutOpen || menuOpen));
+    return () => document.body.classList.remove('no-scroll');
+  }, [selectedProduct, bagOpen, checkoutOpen, menuOpen]);
+  useEffect(() => { if (!toast) return undefined; const timer = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timer); }, [toast]);
+  useEffect(() => {
+    function syncPage() {
+      setPage(pageFromLocation());
+      setMenuOpen(false);
+      setSelectedProduct(null);
+      setBagOpen(false);
+      setCheckoutOpen(false);
+    }
+    window.addEventListener('popstate', syncPage);
+    window.addEventListener('hashchange', syncPage);
+    return () => {
+      window.removeEventListener('popstate', syncPage);
+      window.removeEventListener('hashchange', syncPage);
+    };
+  }, []);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    function closeMenu(event) {
+      if (event.key === 'Escape') setMenuOpen(false);
+    }
+    document.addEventListener('keydown', closeMenu);
+    return () => document.removeEventListener('keydown', closeMenu);
+  }, [menuOpen]);
+
+  function navigate(nextPage) {
+    const nextHash = nextPage === 'home' ? '' : `#${nextPage}`;
+    if (window.location.hash !== nextHash) window.history.pushState({ page: nextPage }, '', `${window.location.pathname}${nextHash}`);
+    setPage(nextPage);
+    setMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+
+  function addToBag(product, size = product.size, quantity = 1) {
+    setBag((current) => {
+      const match = current.find((item) => item.id === product.id && item.size === size);
+      if (match) return current.map((item) => item === match ? { ...item, quantity: item.quantity + quantity } : item);
+      return [...current, { ...product, size, quantity }];
+    });
+    setToast(`${product.name} added to your bag`);
+  }
+
+  function updateBag(id, size, quantity) {
+    setBag((current) => quantity <= 0 ? current.filter((item) => !(item.id === id && item.size === size)) : current.map((item) => item.id === id && item.size === size ? { ...item, quantity } : item));
+  }
+
+  function removeFromBag(id, size) { setBag((current) => current.filter((item) => !(item.id === id && item.size === size))); }
+
+  return <div className="app-shell"><SiteNav page={page} onNavigate={navigate} bagCount={bagCount} onBagOpen={() => setBagOpen(true)} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
+    <div className="page-shell" key={page}>
+      {page === 'home' && <Home onNavigate={navigate} onOpenProduct={setSelectedProduct} onAddToBag={addToBag} />}
+      {page === 'collection' && <Collection onOpenProduct={setSelectedProduct} onAddToBag={addToBag} />}
+      {page === 'story' && <Story onNavigate={navigate} />}
+      {page === 'contact' && <Contact />}
+    </div>
+    <Footer onNavigate={navigate} />
+    {selectedProduct && <ProductPanel product={selectedProduct} onClose={() => setSelectedProduct(null)} onAdd={addToBag} />}
+    {bagOpen && <BagDrawer bag={bag} subtotal={subtotal} onClose={() => setBagOpen(false)} onUpdate={updateBag} onRemove={removeFromBag} onCheckout={() => { setBagOpen(false); setCheckoutOpen(true); }} />}
+    {checkoutOpen && <CheckoutModal bag={bag} subtotal={subtotal} onClose={() => setCheckoutOpen(false)} onComplete={() => setBag([])} />}
+    {toast && <div className="toast" role="status"><span className="toast-dot" />{toast}<button onClick={() => setBagOpen(true)}>View bag</button></div>}
+  </div>;
+}
+
+createRoot(document.getElementById('root')).render(<React.StrictMode><App /></React.StrictMode>);

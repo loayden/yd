@@ -1,0 +1,23 @@
+{
+  "mode": "single-image",
+  "intent": "photorealistic interactive procedural Three.js / React Three Fiber model of the Y&D STAR BOY bottle for the existing web storefront",
+  "research": "local-only",
+  "profile": "procedural-generic",
+  "backend": "threejs-r3f",
+  "source": {"file": "public/yd-signature-bottle-optimized.png", "width": 2400, "height": 1500},
+  "vision": "authorized",
+  "observations": [
+    "transparent glass flacon with amber-gold liquid filling body to shoulder",
+    "black glossy spherical cap with warm rim reflections",
+    "stacked ribbed gold collar and neck rings",
+    "white ornate shield label with double black outline, YD monogram, STAR BOY, Y&D, Maison de Parfum, ornament rule, INSPIRED BY: JPG ULTRA MALE",
+    "thick clear glass base with black and gold filigree fan ornament and double scalloped white border at liquid line",
+    "flattened rounded flacon silhouette; side depth and back face are not observable in the single front view"
+  ],
+  "unknowns": [
+    "actual side depth and cross-section of flacon",
+    "back face decoration or label",
+    "absolute physical mm scale",
+    "true internal glass and liquid thickness"
+  ]
+}

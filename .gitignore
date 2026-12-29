@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.DS_Store
+.env
+.env.*
+!.env.example
+.img2threejs/state.json
+.img2threejs/work/
+output/
+.playwright-cli/
