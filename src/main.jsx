@@ -171,7 +171,13 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
       const cardScale = baseScale + (targetScale - baseScale) * approachBlend;
       const scale = cardScale + (1 - targetScale) * leaveBlend;
       const journeyWidth = heroWidth + (dockWidth - heroWidth) * leaveBlend;
-      const opacity = state.opacity + (.14 - state.opacity) * approachBlend + (.72 - .14) * leaveBlend;
+      const cardReached = approachProgress >= .98 && leaveProgress === 0;
+      // Fade only while travelling toward the card. Once the live card target
+      // is reached, restore full visibility so the 3D bottle visibly replaces
+      // the card artwork. It stays fully visible while leaving for the dock.
+      const opacity = cardReached || leaveProgress > 0
+        ? 1
+        : state.opacity + (.14 - state.opacity) * approachBlend;
       journeyState.rx = state.rx;
       journeyState.ry = state.ry;
       journeyState.mode = activeProduct ? 'product' : dockStarBoy ? 'docked' : approachingStarBoy || leaveProgress > 0 ? 'approach' : 'hero';
