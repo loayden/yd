@@ -440,8 +440,8 @@ function SiteNav({ page, onNavigate, bagCount, onBagOpen, menuOpen, setMenuOpen 
     <header className={`site-nav ${page === 'home' ? 'nav-over-hero' : ''} ${scrolled ? 'nav-scrolled' : ''} ${menuOpen ? 'menu-open' : ''}`}>
       <Logo onHome={() => onNavigate('home')} />
       <nav className="desktop-nav" aria-label="Primary navigation">
-        <button className={page === 'home' ? 'active' : ''} onClick={() => onNavigate('home')}>Home</button>
-        {navItems.map((item) => <button key={item.label} className={page === item.page ? 'active' : ''} onClick={() => onNavigate(item.page)}>{item.label}</button>)}
+         <button className={page === 'home' ? 'active' : ''} aria-current={page === 'home' ? 'page' : undefined} onClick={() => onNavigate('home')}>Home</button>
+         {navItems.map((item) => <button key={item.label} className={page === item.page ? 'active' : ''} aria-current={page === item.page ? 'page' : undefined} onClick={() => onNavigate(item.page)}>{item.label}</button>)}
       </nav>
       <div className="nav-actions">
         <span className="nav-location">EG / EN</span>

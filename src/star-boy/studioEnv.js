@@ -5,7 +5,7 @@ import * as THREE from 'three';
 // At runtime it is expanded back into linear HDR radiance in a half-float
 // equirectangular texture, which feeds both Three's PMREM (scene.environment)
 // and the custom glass shader's direct reflection lookups.
-export const ENV_URL = '/star-boy/studio-env.png';
+export const ENV_URL = '/star-boy/studio-env.webp';
 const ENV_STORE_MAX = 24;
 
 const _f = new Float32Array(1);
