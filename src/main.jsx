@@ -623,6 +623,7 @@ function Home({ onNavigate, onOpenProduct, onAddToBag }) {
 function ProductCard({ product, index, onOpen, onAdd, featured = false }) {
   const revealRef = useReveal();
   function handleImagePointerMove(event) {
+    if (event.pointerType === 'touch') return;
     const rect = event.currentTarget.getBoundingClientRect();
     event.currentTarget.style.setProperty('--spot-x', `${((event.clientX - rect.left) / rect.width) * 100}%`);
     event.currentTarget.style.setProperty('--spot-y', `${((event.clientY - rect.top) / rect.height) * 100}%`);
@@ -679,29 +680,35 @@ function Contact() {
 }
 
 function ScrollProgress() {
-  const [progress, setProgress] = useState(0);
-  const [scene, setScene] = useState('the ritual');
+  const lineRef = useRef(null);
+  const labelRef = useRef(null);
   useEffect(() => {
     let frame = 0;
+    let activeScene = 'the ritual';
+    const scenes = [...document.querySelectorAll('[data-journey-scene]')];
+    const names = {
+      hero: 'the ritual',
+      story: 'our point of view',
+      collection: 'the edit',
+      ritual: 'room for mystery',
+      notes: 'the atmosphere',
+      atelier: 'the atelier',
+      final: 'the correspondence',
+    };
     const update = () => {
       frame = 0;
       const max = document.documentElement.scrollHeight - window.innerHeight;
-      setProgress(max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0);
-      const scenes = [...document.querySelectorAll('[data-journey-scene]')];
+      const progress = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      if (lineRef.current) lineRef.current.style.transform = `scaleY(${progress})`;
       const current = scenes.reduce((active, element) => {
         const bounds = element.getBoundingClientRect();
         return bounds.top <= window.innerHeight * .48 ? element.dataset.journeyScene : active;
       }, 'hero');
-      const names = {
-        hero: 'the ritual',
-        story: 'our point of view',
-        collection: 'the edit',
-        ritual: 'room for mystery',
-        notes: 'the atmosphere',
-        atelier: 'the atelier',
-        final: 'the correspondence',
-      };
-      setScene(names[current] || 'the ritual');
+      const nextScene = names[current] || 'the ritual';
+      if (nextScene !== activeScene) {
+        activeScene = nextScene;
+        if (labelRef.current) labelRef.current.textContent = `Y&D / ${nextScene}`;
+      }
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
     update();
@@ -713,7 +720,7 @@ function ScrollProgress() {
       window.removeEventListener('resize', schedule);
     };
   }, []);
-  return <div className="home-scroll-rail" aria-hidden="true"><span className="home-scroll-line"><i style={{ transform: `scaleY(${progress})` }} /></span><span className="home-scroll-label">Y&amp;D / {scene}</span></div>;
+  return <div className="home-scroll-rail" aria-hidden="true"><span className="home-scroll-line"><i ref={lineRef} /></span><span ref={labelRef} className="home-scroll-label">Y&amp;D / the ritual</span></div>;
 }
 
 function ProductPanel({ product, onClose, onAdd }) {

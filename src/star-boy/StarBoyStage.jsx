@@ -436,7 +436,7 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
         dpr={config.dpr}
         resize={{ offsetSize: true }}
         camera={{ fov: MODEL.cameraFov, near: 1, far: 80, position: [0, 0, MODEL.cameraZ] }}
-        gl={{ alpha: true, antialias: true, powerPreference: 'high-performance', stencil: false }}
+         gl={{ alpha: true, antialias: quality !== 'low', powerPreference: 'high-performance', stencil: false }}
         onCreated={({ gl }) => {
           gl.setClearColor(0x000000, 0);
           gl.toneMapping = THREE.ACESFilmicToneMapping;
