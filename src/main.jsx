@@ -3,6 +3,17 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { journeyState, resetJourneyInteraction } from './star-boy/journeyState.js';
 import { detectStageQuality, supportsWebGL2 } from './star-boy/capabilities.js';
+import {
+  PAYMENT_METHODS,
+  PAYMENT_STATUSES,
+  emptyPaymentConfig,
+  readEvidence,
+  readOrders,
+  readPaymentConfig,
+  saveOrder,
+  savePaymentConfig,
+  updateOrderStatus,
+} from './paymentStore.js';
 
 const LazyStarBoyStage = lazy(() => import('./star-boy/StarBoyStage.jsx'));
 
@@ -467,6 +478,7 @@ function Home({ onNavigate, onOpenProduct, onAddToBag }) {
   }
 
   return <main ref={journeyRef} className="home-page">
+    <ScrollProgress />
     <BottleJourney rootRef={journeyRef} visualRef={journeyVisualRef} onOpenProduct={onOpenProduct} />
     <section className="hero" id="home" data-journey-scene="hero" onPointerMove={handlePointerMove} onPointerLeave={resetPointerTilt}>
       <div className="hero-atmosphere" />
@@ -576,6 +588,28 @@ function Contact() {
   return <main className="contact-page section-cream"><div ref={layoutRef} className="contact-layout reveal-on-scroll"><div className="contact-intro"><p className="eyebrow">Contact / The correspondence</p><h1>Come say<br /><em>hello.</em></h1><p>Questions about a fragrance, a ritual, or an order? Our small team reads every note.</p><div className="contact-details"><span><Icon name="mail" size={16} /> Message us through the form</span><span><Icon name="pin" size={16} /> Egypt · Online orders</span><span><Icon name="instagram" size={16} /> Y&amp;D Fragrances</span></div></div><div className="contact-form-wrap">{sent ? <div className="contact-success"><span className="success-mark">✓</span><p className="eyebrow">Message received</p><h2>Thank you for<br /><em>writing in.</em></h2><p>We will be in touch within two working days.</p><button className="text-link dark-link" onClick={() => setSent(false)}>Send another note <Icon name="arrow" size={16} /></button></div> : <form className="contact-form" onSubmit={(event) => { event.preventDefault(); setSent(true); }}><label>Name<input required name="name" placeholder="Your name" /></label><label>Email<input required type="email" name="email" placeholder="you@example.com" /></label><label>How can we help?<select name="topic" defaultValue=""><option value="" disabled>Select a subject</option><option>Fragrance consultation</option><option>Order support</option><option>Press &amp; partnerships</option></select></label><label>Message<textarea required name="message" rows="5" placeholder="Tell us what is on your mind" /></label><Button type="submit" variant="dark">Send your note <Icon name="arrow" size={16} /></Button></form>}</div></div></main>;
 }
 
+function ScrollProgress() {
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      setProgress(max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0);
+    };
+    const schedule = () => { if (!frame) frame = requestAnimationFrame(update); };
+    update();
+    window.addEventListener('scroll', schedule, { passive: true });
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, []);
+  return <div className="home-scroll-rail" aria-hidden="true"><span className="home-scroll-line"><i style={{ transform: `scaleY(${progress})` }} /></span><span className="home-scroll-label">Y&amp;D / the ritual</span></div>;
+}
+
 function ProductPanel({ product, onClose, onAdd }) {
   const [size, setSize] = useState(product.size);
   const [quantity, setQuantity] = useState(1);
@@ -593,27 +627,115 @@ function BagDrawer({ bag, subtotal, onClose, onUpdate, onRemove, onCheckout }) {
   return <div className={`overlay-root ${closing || checkoutClosing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Shopping bag"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close shopping bag" /><aside className="bag-drawer" ref={dialogRef}><div className="drawer-head"><div><p className="eyebrow">Your selection</p><h2>Shopping bag <span>{bag.length ? `(${bag.reduce((sum, item) => sum + item.quantity, 0)})` : ''}</span></h2></div><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button></div>{bag.length === 0 ? <div className="empty-bag"><div className="empty-circle"><Icon name="bag" size={24} /></div><h3>Your bag is quiet.</h3><p>It is waiting for something with a little atmosphere.</p><button className="text-link dark-link" onClick={close}>Continue exploring <Icon name="arrow" size={16} /></button></div> : <><div className="bag-items">{bag.map((item) => <div className="bag-item" key={`${item.id}-${item.size}`}><div className="bag-item-image" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><div className="bag-item-info"><div className="bag-item-top"><div><p>{item.collection} · {item.kind}</p><h3>{item.name}</h3><span>{item.size}</span></div><button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><Icon name="close" size={15} /></button></div><div className="bag-item-bottom"><div className="quantity"><button onClick={() => onUpdate(item.id, item.size, item.quantity - 1)} aria-label="Decrease quantity"><Icon name="minus" size={13} /></button><span aria-live="polite">{item.quantity}</span><button onClick={() => onUpdate(item.id, item.size, item.quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={13} /></button></div><strong>{formatPrice(item.price * item.quantity)}</strong></div></div></div>)}</div><div className="drawer-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Shipping and taxes calculated at checkout.</p><Button variant="dark" onClick={closeCheckout}>Continue to checkout <Icon name="arrow" size={16} /></Button></div></>}</aside></div>;
 }
 
+function PaymentMethodCard({ method, label, detail, selected, onSelect, tone }) {
+  return <button type="button" className={`payment-method-card ${selected ? 'selected' : ''} payment-method-${tone}`} onClick={onSelect} aria-pressed={selected}>
+    <span className="payment-method-mark">{tone === 'vodafone' ? 'V' : tone === 'instapay' ? 'IP' : 'COD'}</span>
+    <span><strong>{label}</strong><small>{detail}</small></span><i className="payment-method-radio" />
+  </button>;
+}
+
+function PaymentInstructions({ method, config, subtotal, transactionRef, setTransactionRef, receipt, setReceipt, uploadError, setUploadError }) {
+  if (method === 'cod') return <div className="payment-instructions"><p>Pay the courier in cash when your Y&amp;D order arrives.</p><span className="payment-status-note">Your order starts as Pending Payment until delivery.</span></div>;
+  const vodafone = method === 'vodafone';
+  const detail = vodafone ? config.vodafoneCashNumber : config.instapayHandle;
+  const configured = Boolean(detail);
+  return <div className="payment-instructions">
+    <div className="payment-instruction-head"><span>{vodafone ? 'Vodafone Cash transfer' : 'InstaPay transfer'}</span><b>{formatPrice(subtotal)}</b></div>
+    {!configured ? <div className="payment-config-warning">This payment method is awaiting merchant configuration. An administrator must add the official receiving details before customers can submit an order.</div> : <div className="payment-detail-list">
+      <div><span>{vodafone ? 'Receiving wallet' : 'Receiving account'}</span><strong>{detail}</strong><button type="button" onClick={() => navigator.clipboard?.writeText(detail)}>Copy</button></div>
+      {!vodafone && <div><span>Account name</span><strong>{config.instapayAccountName || 'Not configured'}</strong>{config.instapayAccountName && <button type="button" onClick={() => navigator.clipboard?.writeText(config.instapayAccountName)}>Copy</button>}</div>}
+    </div>}
+    <p className="payment-howto">{vodafone ? 'Open Vodafone Cash, choose Send Money, enter the receiving wallet, and transfer the exact amount shown above.' : 'Open InstaPay, choose Send Money, enter the receiving account details, and transfer the exact amount shown above.'}</p>
+    <label className="receipt-field">Transaction reference
+      <input required value={transactionRef} onChange={(event) => setTransactionRef(event.target.value)} placeholder="Enter the transfer reference" />
+    </label>
+    <label className="receipt-field">Payment confirmation
+      <input required type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={async (event) => {
+        setUploadError('');
+        try { setReceipt(await readEvidence(event.target.files?.[0])); } catch (error) { setReceipt(null); setUploadError(error.message); }
+      }} />
+      <small>JPG, PNG, WebP or PDF · max 5 MB</small>
+    </label>
+    {uploadError && <span className="form-error">{uploadError}</span>}
+    <span className="payment-status-note">Uploading evidence does not mark the order as paid. Y&amp;D will review it manually.</span>
+  </div>;
+}
+
 function CheckoutModal({ bag, subtotal, onClose, onComplete }) {
   const [complete, setComplete] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState('cod');
+  const [transactionRef, setTransactionRef] = useState('');
+  const [receipt, setReceipt] = useState(null);
+  const [uploadError, setUploadError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [paymentConfig] = useState(readPaymentConfig);
+  const [submittedStatus, setSubmittedStatus] = useState('Pending Payment');
   const { closing, close } = useExitClose(onClose);
   const dialogRef = useDialogFocus(true, close);
   const orderNumber = useMemo(() => `YD-${new Date().getFullYear()}-${String(Date.now()).slice(-6)}`, []);
+  const submitted = useRef(false);
   function submit(event) {
     event.preventDefault();
+    if (submitted.current) return;
+    if (paymentMethod !== 'cod' && (!paymentConfig[paymentMethod === 'vodafone' ? 'vodafoneCashNumber' : 'instapayHandle'] || !receipt || !transactionRef.trim())) {
+      setSubmitError('Add the configured receiving details, transaction reference, and payment confirmation before submitting.');
+      return;
+    }
     setLoading(true);
-    window.setTimeout(() => { setLoading(false); setComplete(true); onComplete(); }, 650);
+    submitted.current = true;
+    const form = new FormData(event.currentTarget);
+    const order = {
+      orderNumber,
+      customer: { email: form.get('email'), firstName: form.get('firstName'), lastName: form.get('lastName'), address: form.get('address'), city: form.get('city'), postalCode: form.get('postalCode'), country: form.get('country') },
+      items: bag,
+      total: subtotal,
+      paymentMethod: PAYMENT_METHODS[paymentMethod],
+      paymentStatus: paymentMethod === 'cod' ? 'Pending Payment' : 'Payment Submitted',
+      transactionRef: transactionRef.trim() || '',
+      evidence: receipt,
+      createdAt: new Date().toISOString(),
+    };
+    window.setTimeout(() => {
+      saveOrder(order);
+      setSubmittedStatus(order.paymentStatus);
+      setLoading(false);
+      setComplete(true);
+      onComplete(order);
+    }, 450);
   }
-  return <div className={`overlay-root checkout-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Checkout"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close checkout" /><div className="checkout-modal" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button>{complete ? <div className="order-confirmation"><span className="success-mark">✓</span><p className="eyebrow">Order confirmed</p><h2>Thank you for<br /><em>choosing Y&amp;D.</em></h2><p>Your fragrance is being prepared with care. A confirmation has been sent to your inbox.</p><span className="order-number">Order {orderNumber}</span><button className="text-link dark-link" onClick={close}>Return to the house <Icon name="arrow" size={16} /></button></div> : <div className="checkout-grid"><div className="checkout-form-column"><div className="checkout-head"><p className="eyebrow">Y&amp;D / Secure checkout</p><h2>Make it<br /><em>yours.</em></h2></div><form className="checkout-form" onSubmit={submit}><div className="checkout-step"><span>01</span><div><h3>Contact</h3><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" /></label></div></div><div className="checkout-step"><span>02</span><div><h3>Delivery</h3><div className="field-row"><label>First name<input required autoComplete="given-name" placeholder="First name" /></label><label>Last name<input required autoComplete="family-name" placeholder="Last name" /></label></div><label>Address<input required autoComplete="street-address" placeholder="Street address" /></label><div className="field-row"><label>City<input required autoComplete="address-level2" placeholder="City" /></label><label>Postal code<input required autoComplete="postal-code" inputMode="numeric" placeholder="11511" /></label></div><label>Country<select autoComplete="country" defaultValue="Egypt"><option>Egypt</option><option>United States</option><option>United Kingdom</option><option>France</option></select></label></div></div><div className="checkout-step"><span>03</span><div><h3>Payment</h3><label>Card number<input required inputMode="numeric" autoComplete="cc-number" pattern="[0-9 ]{12,19}" maxLength="19" placeholder="••••  ••••  ••••  2026" /></label><div className="field-row"><label>Expiry<input required inputMode="numeric" autoComplete="cc-exp" pattern="[0-9]{2}(-|/)?[0-9]{2,4}" placeholder="MM / YY" /></label><label>CVC<input required inputMode="numeric" autoComplete="cc-csc" pattern="[0-9]{3,4}" maxLength="4" placeholder="123" /></label></div></div></div><Button type="submit" variant="dark">{loading ? 'Preparing your order…' : `Place order · ${formatPrice(subtotal)}`} <Icon name="arrow" size={16} /></Button></form></div><div className="checkout-summary"><p className="eyebrow">Your selection</p><div className="checkout-summary-items">{bag.map((item) => <div key={`${item.id}-${item.size}`}><div className="summary-thumb" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><span><strong>{item.name}</strong><small>{item.size} · Qty {item.quantity}</small></span><b>{formatPrice(item.price * item.quantity)}</b></div>)}</div><div className="summary-totals"><span>Subtotal <b>{formatPrice(subtotal)}</b></span><span>Shipping <b>Calculated at checkout</b></span><span className="total-line">Total <b>{formatPrice(subtotal)}</b></span></div><p className="secure-note">Your payment is encrypted and secure.</p></div></div>}</div></div>;
+  return <div className={`overlay-root checkout-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Checkout"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close checkout" /><div className="checkout-modal" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button>{complete ? <div className="order-confirmation"><span className="success-mark">✓</span><p className="eyebrow">Order received</p><h2>Thank you for<br /><em>choosing Y&amp;D.</em></h2><p>{submittedStatus === 'Payment Submitted' ? 'Your payment evidence is with our team for review. We will confirm your order after verification.' : 'Your fragrance is being prepared with care.'}</p><span className="order-number">Order {orderNumber} · {submittedStatus}</span><button className="text-link dark-link" onClick={close}>Return to the house <Icon name="arrow" size={16} /></button></div> : <div className="checkout-grid"><div className="checkout-form-column"><div className="checkout-head"><p className="eyebrow">Y&amp;D / Secure checkout</p><h2>Make it<br /><em>yours.</em></h2></div><form className="checkout-form" onSubmit={submit}><div className="checkout-step"><span>01</span><div><h3>Contact</h3><label>Email address<input required name="email" type="email" autoComplete="email" placeholder="you@example.com" /></label></div></div><div className="checkout-step"><span>02</span><div><h3>Delivery</h3><div className="field-row"><label>First name<input required name="firstName" autoComplete="given-name" placeholder="First name" /></label><label>Last name<input required name="lastName" autoComplete="family-name" placeholder="Last name" /></label></div><label>Address<input required name="address" autoComplete="street-address" placeholder="Street address" /></label><div className="field-row"><label>City<input required name="city" autoComplete="address-level2" placeholder="City" /></label><label>Postal code<input required name="postalCode" autoComplete="postal-code" inputMode="numeric" placeholder="11511" /></label></div><label>Country<select name="country" autoComplete="country" defaultValue="Egypt"><option>Egypt</option><option>United States</option><option>United Kingdom</option><option>France</option></select></label></div></div><div className="checkout-step"><span>03</span><div><h3>Payment</h3><div className="payment-methods"><PaymentMethodCard tone="cod" method="cod" label="Cash on Delivery" detail="Pay when your order arrives" selected={paymentMethod === 'cod'} onSelect={() => { setPaymentMethod('cod'); setSubmitError(''); }} /><PaymentMethodCard tone="vodafone" method="vodafone" label="Vodafone Cash" detail="Transfer securely from your wallet" selected={paymentMethod === 'vodafone'} onSelect={() => { setPaymentMethod('vodafone'); setSubmitError(''); }} /><PaymentMethodCard tone="instapay" method="instapay" label="InstaPay" detail="Instant bank transfer in Egypt" selected={paymentMethod === 'instapay'} onSelect={() => { setPaymentMethod('instapay'); setSubmitError(''); }} /></div><PaymentInstructions method={paymentMethod} config={paymentConfig} subtotal={subtotal} transactionRef={transactionRef} setTransactionRef={setTransactionRef} receipt={receipt} setReceipt={setReceipt} uploadError={uploadError} setUploadError={setUploadError} /></div></div>{submitError && <div className="form-error">{submitError}</div>}<Button type="submit" variant="dark">{loading ? 'Preparing your order…' : `Place order · ${formatPrice(subtotal)}`} <Icon name="arrow" size={16} /></Button></form></div><div className="checkout-summary"><p className="eyebrow">Your selection</p><div className="checkout-summary-items">{bag.map((item) => <div key={`${item.id}-${item.size}`}><div className="summary-thumb" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><span><strong>{item.name}</strong><small>{item.size} · Qty {item.quantity}</small></span><b>{formatPrice(item.price * item.quantity)}</b></div>)}</div><div className="summary-totals"><span>Subtotal <b>{formatPrice(subtotal)}</b></span><span>Shipping <b>Calculated at checkout</b></span><span className="total-line">Total <b>{formatPrice(subtotal)}</b></span></div><p className="secure-note">Payment details are stored with your order for review.</p></div></div>}</div></div>;
+}
+
+function AdminDashboard() {
+  const [config, setConfig] = useState(readPaymentConfig);
+  const [orders, setOrders] = useState(readOrders);
+  const [saved, setSaved] = useState(false);
+  const [selectedEvidence, setSelectedEvidence] = useState(null);
+  const refresh = () => setOrders(readOrders());
+  function saveSettings(event) {
+    event.preventDefault();
+    setConfig(savePaymentConfig(config));
+    setSaved(true);
+    window.setTimeout(() => setSaved(false), 2200);
+  }
+  return <main className="admin-page section-cream">
+    <div className="admin-head"><div><p className="eyebrow">Y&amp;D / Operations</p><h1>Payment<br /><em>review.</em></h1><p>Configure receiving details and manually verify submitted payment evidence.</p></div><button className="text-link dark-link" onClick={() => { window.location.hash = ''; }}>Return to the house <Icon name="arrow" size={16} /></button></div>
+    <div className="admin-grid">
+      <section className="admin-card"><p className="eyebrow">01 / Merchant settings</p><h2>Receiving details</h2><p className="admin-note">Only enter official business details. These values are not invented by the storefront.</p><form className="admin-form" onSubmit={saveSettings}><label>Vodafone Cash wallet<input value={config.vodafoneCashNumber} onChange={(event) => setConfig({ ...config, vodafoneCashNumber: event.target.value })} placeholder="Configure wallet number" inputMode="tel" /></label><label>InstaPay account / handle<input value={config.instapayHandle} onChange={(event) => setConfig({ ...config, instapayHandle: event.target.value })} placeholder="Configure InstaPay details" /></label><label>InstaPay account name<input value={config.instapayAccountName} onChange={(event) => setConfig({ ...config, instapayAccountName: event.target.value })} placeholder="Configure account name" /></label><Button type="submit" variant="dark">{saved ? 'Settings saved' : 'Save receiving details'} <Icon name="arrow" size={16} /></Button></form><p className="admin-security-note">For production, connect these fields and evidence storage to an authenticated server. This frontend fallback keeps the current no-backend architecture functional without exposing API keys.</p></section>
+      <section className="admin-card admin-orders"><div className="admin-orders-head"><div><p className="eyebrow">02 / Orders</p><h2>Payment queue</h2></div><button className="admin-refresh" onClick={refresh}>Refresh</button></div>{orders.length === 0 ? <div className="admin-empty">No orders have been submitted yet.</div> : <div className="admin-order-list">{orders.map((order) => <article className="admin-order" key={order.orderNumber}><div className="admin-order-top"><div><strong>{order.orderNumber}</strong><span>{order.customer?.email} · {order.paymentMethod}</span></div><select value={order.paymentStatus} onChange={(event) => { updateOrderStatus(order.orderNumber, event.target.value); refresh(); }} aria-label={`Payment status for ${order.orderNumber}`}>{PAYMENT_STATUSES.map((status) => <option key={status}>{status}</option>)}</select></div><div className="admin-order-meta"><span>{formatPrice(order.total)}</span><span>Ref: {order.transactionRef || '—'}</span>{order.evidence ? <button className="admin-evidence-button" onClick={() => setSelectedEvidence(order.evidence)}>View evidence</button> : <span>No upload</span>}</div></article>)}</div>}</section>
+    </div>
+    {selectedEvidence && <div className="evidence-viewer" role="dialog" aria-modal="true"><button className="overlay-backdrop" onClick={() => setSelectedEvidence(null)} aria-label="Close evidence" /><div className="evidence-card"><button className="panel-close" onClick={() => setSelectedEvidence(null)} aria-label="Close"><Icon name="close" size={20} /></button><p className="eyebrow">Payment evidence</p><h2>{selectedEvidence.name}</h2>{selectedEvidence.type === 'application/pdf' ? <iframe title="Payment receipt" src={selectedEvidence.dataUrl} /> : <img src={selectedEvidence.dataUrl} alt="Uploaded payment receipt" />}<a className="text-link dark-link" href={selectedEvidence.dataUrl} download={selectedEvidence.name}>Download evidence <Icon name="arrow" size={16} /></a></div></div>}
+  </main>;
 }
 
 function Footer({ onNavigate }) {
-  return <footer className="site-footer"><div className="footer-top"><div><Logo light onHome={() => onNavigate('home')} /><p className="footer-tagline">Fragrance for the<br /><em>afterglow.</em></p></div><div className="footer-links"><div><span>Explore</span><button onClick={() => onNavigate('collection')}>Collection</button><button onClick={() => onNavigate('story')}>The house</button><button onClick={() => onNavigate('contact')}>Contact</button></div><div><span>Visit</span><p>Egypt<br />Online orders</p><p>Every day / Online</p></div><div><span>Follow</span><a href="https://instagram.com" target="_blank" rel="noreferrer">Instagram</a><a href="mailto:hello@ydfragrances.com">Correspondence</a></div></div></div><div className="footer-bottom"><span>© 2026 Y&amp;D Fragrances</span><span>Independent fragrance house</span><button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Back to top <Icon name="arrowUp" size={14} /></button></div></footer>;
+  return <footer className="site-footer"><div className="footer-top"><div><Logo light onHome={() => onNavigate('home')} /><p className="footer-tagline">Fragrance for the<br /><em>afterglow.</em></p></div><div className="footer-links"><div><span>Explore</span><button onClick={() => onNavigate('collection')}>Collection</button><button onClick={() => onNavigate('story')}>The house</button><button onClick={() => onNavigate('contact')}>Contact</button></div><div><span>Visit</span><p>Egypt<br />Online orders</p><p>Every day / Online</p></div><div><span>Follow</span><a href="https://instagram.com" target="_blank" rel="noreferrer">Instagram</a><a href="mailto:hello@ydfragrances.com">Correspondence</a><button className="footer-admin-link" onClick={() => onNavigate('admin')}>Payment operations</button></div></div></div><div className="footer-bottom"><span>© 2026 Y&amp;D Fragrances</span><span>Independent fragrance house</span><button onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}>Back to top <Icon name="arrowUp" size={14} /></button></div></footer>;
 }
 
 function pageFromLocation() {
   const hash = window.location.hash.replace('#', '');
-  return ['collection', 'story', 'contact'].includes(hash) ? hash : 'home';
+  return ['collection', 'story', 'contact', 'admin'].includes(hash) ? hash : 'home';
 }
 
 function App() {
@@ -688,6 +810,7 @@ function App() {
       {page === 'collection' && <Collection onOpenProduct={setSelectedProduct} onAddToBag={addToBag} />}
       {page === 'story' && <Story onNavigate={navigate} />}
       {page === 'contact' && <Contact />}
+      {page === 'admin' && <AdminDashboard />}
     </div>
     <Footer onNavigate={navigate} />
     {selectedProduct && <ProductPanel product={selectedProduct} onClose={() => setSelectedProduct(null)} onAdd={addToBag} />}
