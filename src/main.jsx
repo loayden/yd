@@ -155,22 +155,40 @@ function useBottleJourney(rootRef, visualRef, onOpenProduct) {
         : state.y;
       const dockWidth = window.innerWidth <= 520 ? 68 : 92;
       const dockHeight = dockWidth / .449;
+      const heroWidth = window.innerWidth <= 520 ? 250 : 430;
       const dockX = ((window.innerWidth - (window.innerWidth <= 520 ? 14 : 22) - dockWidth * .5) / window.innerWidth) * 100;
       const dockY = ((window.innerHeight - (window.innerWidth <= 520 ? 14 : 20) - dockHeight * .5) / window.innerHeight) * 100;
-      const cardX = cardTarget ? ((cardTarget.left + cardTarget.width * .5) / window.innerWidth) * 100 : baseX;
-      const cardY = cardTarget ? ((cardTarget.top + cardTarget.height * .5) / window.innerHeight) * 100 : baseY;
-      const targetScale = window.innerWidth <= 520 ? .72 : .56;
+      const photoScale = cardTarget
+        ? Math.max(cardTarget.width / STAR_BOY_PHOTO.width, cardTarget.height / STAR_BOY_PHOTO.height)
+        : 0;
+      const photoRenderedWidth = STAR_BOY_PHOTO.width * photoScale;
+      const photoRenderedHeight = STAR_BOY_PHOTO.height * photoScale;
+      const photoOffsetX = cardTarget ? (cardTarget.width - photoRenderedWidth) * .5 : 0;
+      const photoOffsetY = cardTarget ? (cardTarget.height - photoRenderedHeight) * .5 : 0;
+      const photoBottleWidth = (STAR_BOY_PHOTO.bottle.right - STAR_BOY_PHOTO.bottle.left) * photoScale;
+      const photoBottleHeight = (STAR_BOY_PHOTO.bottle.bottom - STAR_BOY_PHOTO.bottle.top) * photoScale;
+      const photoBottleCenterX = cardTarget
+        ? cardTarget.left + photoOffsetX + ((STAR_BOY_PHOTO.bottle.left + STAR_BOY_PHOTO.bottle.right) * .5) * photoScale
+        : 0;
+      const photoBottleCenterY = cardTarget
+        ? cardTarget.top + photoOffsetY + ((STAR_BOY_PHOTO.bottle.top + STAR_BOY_PHOTO.bottle.bottom) * .5) * photoScale
+        : 0;
+      const cardX = cardTarget ? (photoBottleCenterX / window.innerWidth) * 100 : baseX;
+      const cardY = cardTarget ? (photoBottleCenterY / window.innerHeight) * 100 : baseY;
+      const cardFrameWidth = cardTarget
+        ? ((photoBottleWidth / STAR_BOY_MODEL_VISIBLE.width) * .55)
+          + ((photoBottleHeight * .449 / STAR_BOY_MODEL_VISIBLE.height) * .45)
+        : heroWidth;
       const baseScale = compactLayout.matches
         ? window.innerWidth <= 520 ? Math.min(.68, state.scale) : Math.min(.88, state.scale)
         : state.scale;
-      const heroWidth = window.innerWidth <= 520 ? 250 : 430;
       const xToCard = baseX + (cardX - baseX) * approachBlend;
       const yToCard = baseY + (cardY - baseY) * approachBlend;
       const x = xToCard + (dockX - cardX) * leaveBlend;
       const y = yToCard + (dockY - cardY) * leaveBlend;
-      const cardScale = baseScale + (targetScale - baseScale) * approachBlend;
-      const scale = cardScale + (1 - targetScale) * leaveBlend;
-      const journeyWidth = heroWidth + (dockWidth - heroWidth) * leaveBlend;
+      const scale = baseScale + (1 - baseScale) * approachBlend;
+      const journeyWidth = (heroWidth + (cardFrameWidth - heroWidth) * approachBlend)
+        + (dockWidth - cardFrameWidth) * leaveBlend;
       const cardReached = approachProgress >= .98 && leaveProgress === 0;
       // Fade only while travelling toward the card. Once the live card target
       // is reached, restore full visibility so the 3D bottle visibly replaces
@@ -348,6 +366,19 @@ const navItems = [
   { label: 'Collection', page: 'collection' },
   { label: 'Contact', page: 'contact' },
 ];
+
+// Measured from the existing STAR BOY product photograph. These coordinates
+// describe the visible bottle inside the 1254px square source, rather than
+// the full product-card rectangle.
+const STAR_BOY_PHOTO = {
+  width: 1254,
+  height: 1254,
+  bottle: { left: 348, top: 234, right: 711, bottom: 1108 },
+};
+
+// Projection of the unchanged model through its fixed near-orthographic
+// camera and .449 frame aspect.
+const STAR_BOY_MODEL_VISIBLE = { width: .904, height: .971 };
 
 function Icon({ name, size = 18, stroke = 1.5 }) {
   const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: stroke, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
