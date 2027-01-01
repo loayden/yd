@@ -514,6 +514,8 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
   useBottleJourney(rootRef, visualRef, onOpenProduct);
   const [stage, setStage] = useState('idle');
   const [quality, setQuality] = useState('high');
+  const [focused, setFocused] = useState(false);
+  const [activeMaterial, setActiveMaterial] = useState('glass');
 
   useEffect(() => {
     let cancelled = false;
@@ -548,9 +550,23 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
     resetJourneyInteraction();
   }, []);
 
-  const has3d = stage === 'ready';
+  useEffect(() => {
+    if (!focused) return undefined;
+    function closeOnEscape(event) {
+      if (event.key === 'Escape') setFocused(false);
+    }
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [focused]);
 
-  return <div className="bottle-journey" ref={visualRef}>
+  const has3d = stage === 'ready';
+  const materialDetails = {
+    glass: ['The glass', 'A clear, sculpted flacon lets the amber tone catch the light.'],
+    cap: ['The cap', 'A dark, polished crown gives the bottle its distinctive silhouette.'],
+    label: ['The label', 'A restrained front label keeps the STAR BOY name at the center.'],
+  };
+
+  return <div className={`bottle-journey ${focused ? 'is-focused' : ''}`} ref={visualRef}>
     <div className="journey-glow" />
     <div className={`journey-bottle-frame ${has3d ? 'has-3d' : ''}`}>
       <button className="journey-product-link" aria-label="Open STAR BOY fragrance" onClick={() => onOpenProduct(products[0])}>
@@ -566,7 +582,16 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
       <button className="journey-3d-hit" tabIndex={-1} aria-hidden="true" onClick={() => onOpenProduct(products[0])} />
       <span className="journey-specular" />
     </div>
-    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
+    {focused && <button className="journey-focus-backdrop" onClick={() => setFocused(false)} aria-label="Close bottle focus view" />}
+    {has3d && <button className="journey-focus-toggle" onClick={() => setFocused((value) => !value)} aria-pressed={focused} aria-label={focused ? 'Close bottle focus view' : 'Focus on the STAR BOY bottle'}>{focused ? 'Close view' : 'Explore bottle'}</button>}
+    {focused && <div className="journey-material-panel" aria-label="Bottle details">
+      <div className="journey-material-tabs" role="tablist" aria-label="Bottle materials">
+        {Object.entries(materialDetails).map(([key, [title]]) => <button key={key} role="tab" aria-selected={activeMaterial === key} className={activeMaterial === key ? 'active' : ''} onClick={() => setActiveMaterial(key)}>{title}</button>)}
+      </div>
+      <p>{materialDetails[activeMaterial][1]}</p>
+      <span>Drag the bottle to turn it · Esc to close</span>
+    </div>}
+    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
   </div>;
 }
 
