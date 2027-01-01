@@ -689,7 +689,6 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
         </StarBoyErrorBoundary>}
       </div>
       {stage === 'loading' && <span className="journey-load-note" role="status">Preparing the bottle view…</span>}
-      {stage === 'fallback' && <span className="journey-fallback-note">Still the same bottle, shown in its studio photograph.</span>}
       <button className="journey-3d-hit" tabIndex={-1} aria-hidden="true" onClick={() => onOpenProduct(products[0])} />
       <span className="journey-specular" />
     </div>
