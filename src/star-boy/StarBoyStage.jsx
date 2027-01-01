@@ -56,15 +56,17 @@ function StarBoyBottle({ geometries, materials }) {
 
       // When the bottle docks onto the Star Boy card or hovers over it, ease
       // any spun pose back to a presentable front view.
-      if (j.mode === 'docked' || j.mode === 'product' || j.mode === 'approach') {
-        const nearestFront = Math.round(j.targetYaw / (Math.PI * 2)) * Math.PI * 2;
-        const ease = 1 - Math.exp(-(j.mode === 'product' ? 4.8 : 2.6) * dt);
+      if (!j.autoRotate && (j.mode === 'docked' || j.mode === 'product' || j.mode === 'approach')) {
+        const side = j.backView ? Math.PI : 0;
+        const nearestFront = Math.round((j.targetYaw - side) / (Math.PI * 2)) * Math.PI * 2 + side;
+        const ease = 1 - Math.exp(-(j.mode === 'product' && !j.focused ? 4.8 : 2.6) * dt);
         j.targetYaw += (nearestFront - j.targetYaw) * ease;
         j.targetPitch += (0 - j.targetPitch) * ease;
         j.spinYaw *= Math.exp(-5 * dt);
         j.spinPitch *= Math.exp(-5 * dt);
       }
     }
+    if (j.autoRotate && j.focused && !j.dragging) j.targetYaw += dt * 0.38;
 
     const damp = j.reduced ? 38 : j.dragging ? 18 : 7.2;
     const follow = 1 - Math.exp(-damp * dt);
@@ -72,18 +74,18 @@ function StarBoyBottle({ geometries, materials }) {
     p.pitch += (j.targetPitch - p.pitch) * follow;
 
     const interactive = j.mode === 'docked' || j.mode === 'product';
-    const idleSway = j.reduced || coarsePointer
+    const idleSway = j.reduced || coarsePointer || j.focused
       ? 0
       : j.mode === 'docked'
         ? Math.sin(t * 0.62) * 0.085
         : Math.sin(t * 0.46) * (interactive ? 0.008 : 0.024);
     const pointerAccent = !j.reduced && j.mode === 'hero' && !j.dragging ? 1 : 0;
-    const tiltYaw = j.pointerX * 0.055 * pointerAccent;
-    const tiltPitch = -j.pointerY * 0.032 * pointerAccent;
+    const tiltYaw = j.pointerX * 0.055 * pointerAccent + (j.focused ? j.deviceTiltX * 0.16 : 0);
+    const tiltPitch = -j.pointerY * 0.032 * pointerAccent + (j.focused ? -j.deviceTiltY * 0.12 : 0);
 
-    const basePitch = j.rx * DEG;
-    const baseYaw = j.scrollYaw + j.ry * DEG;
-    const bob = j.reduced || coarsePointer ? 0 : j.mode === 'docked' ? Math.sin(t * 0.8) * 0.006 : Math.sin(t * 0.58) * 0.009;
+    const basePitch = j.focused ? 0 : j.rx * DEG;
+    const baseYaw = j.focused ? 0 : j.scrollYaw + j.ry * DEG;
+    const bob = j.reduced || coarsePointer || j.focused ? 0 : j.mode === 'docked' ? Math.sin(t * 0.8) * 0.006 : Math.sin(t * 0.58) * 0.009;
 
     scratch.current.set(
       Math.max(-0.68, Math.min(0.68, basePitch * 0.85 + p.pitch + tiltPitch)),
@@ -92,6 +94,7 @@ function StarBoyBottle({ geometries, materials }) {
       'XYZ',
     );
     group.rotation.copy(scratch.current);
+    group.scale.setScalar(j.zoom || 1);
     group.position.y = bob;
   });
 
@@ -289,9 +292,9 @@ export function StarBoyScene({ config, onReady }) {
 
 // ---------------- Canvas wrapper + pointer interaction ----------------
 
-export default function StarBoyStage({ quality = 'high', onReady }) {
+export default function StarBoyStage({ quality = 'high', onReady, onInteraction, onZoomChange, onReset }) {
   const config = QUALITY[quality] || QUALITY.high;
-  const gesture = useRef({ id: null, startX: 0, startY: 0, lastX: 0, lastY: 0, lastT: 0, startYaw: 0, startPitch: 0, moved: false });
+  const gesture = useRef({ id: null, startX: 0, startY: 0, lastX: 0, lastY: 0, lastT: 0, startYaw: 0, startPitch: 0, moved: false, lastTapTime: 0, lastTapX: 0, lastTapY: 0 });
   const [dragging, setDragging] = useState(false);
   const [paused, setPaused] = useState(false);
   const stageRef = useRef(null);
@@ -343,6 +346,7 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
     g.startYaw = journeyState.targetYaw;
     g.startPitch = journeyState.targetPitch;
     g.moved = false;
+    onInteraction?.();
     journeyState.dragging = true;
     journeyState.spinYaw = 0;
     journeyState.spinPitch = 0;
@@ -390,8 +394,9 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
     const dt = Math.max(8, now - g.lastT) / 1000;
     const dx = event.clientX - g.lastX;
     const dy = event.clientY - g.lastY;
-    const rotX = 0.0078;
-    const rotY = 0.0048;
+    const sensitivity = journeyState.dragSensitivity || 1;
+    const rotX = 0.0078 * sensitivity;
+    const rotY = 0.0048 * sensitivity;
     journeyState.targetYaw = g.startYaw + totalX * rotX;
     journeyState.targetPitch = Math.max(-0.58, Math.min(0.58, g.startPitch + totalY * rotY));
     const instYaw = (dx * rotX) / dt;
@@ -407,8 +412,39 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
     const twoPi = Math.PI * 2;
     journeyState.targetYaw = Math.round(journeyState.targetYaw / twoPi) * twoPi;
     journeyState.targetPitch = 0;
+    journeyState.backView = false;
     journeyState.spinYaw = 0;
     journeyState.spinPitch = 0;
+    onReset?.();
+  }
+
+  function handleKeyDown(event) {
+    const step = 0.32 * (journeyState.dragSensitivity || 1);
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      journeyState.targetYaw += event.key === 'ArrowLeft' ? -step : step;
+      journeyState.spinYaw = 0;
+      onInteraction?.();
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault();
+      journeyState.targetPitch = Math.max(-0.58, Math.min(0.58, journeyState.targetPitch + (event.key === 'ArrowUp' ? -step : step)));
+      onInteraction?.();
+    } else if (event.key.toLowerCase() === 'r' || event.key === 'Home') {
+      event.preventDefault();
+      journeyState.targetYaw = 0;
+      journeyState.targetPitch = 0;
+      journeyState.backView = false;
+      journeyState.spinYaw = 0;
+      journeyState.spinPitch = 0;
+      onReset?.();
+      onInteraction?.();
+    } else if (event.key === '+' || event.key === '=') {
+      journeyState.zoom = Math.min(1.5, (journeyState.zoom || 1) + 0.1);
+      onZoomChange?.(journeyState.zoom);
+    } else if (event.key === '-') {
+      journeyState.zoom = Math.max(0.7, (journeyState.zoom || 1) - 0.1);
+      onZoomChange?.(journeyState.zoom);
+    }
   }
 
   return (
@@ -416,10 +452,26 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
       ref={stageRef}
       className={`star-boy-stage ${dragging ? 'is-dragging' : ''}`}
       role="application"
-      aria-label="Interactive 3D STAR BOY perfume bottle. Drag horizontally to rotate 360 degrees, vertically to tilt, and double-click to reset."
+      tabIndex={0}
+      aria-label="Interactive 3D STAR BOY perfume bottle. Drag or use arrow keys to rotate and tilt; press R or Home to reset."
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={(event) => endGesture(event, true)}
+       onPointerUp={(event) => {
+         const g = gesture.current;
+         const wasTap = g.id === event.pointerId && !g.moved;
+         if (wasTap && event.pointerType === 'touch') {
+           const now = performance.now();
+           if (now - g.lastTapTime < 340 && Math.hypot(event.clientX - g.lastTapX, event.clientY - g.lastTapY) < 28) {
+             handleDoubleClick();
+             g.lastTapTime = 0;
+           } else {
+             g.lastTapTime = now;
+             g.lastTapX = event.clientX;
+             g.lastTapY = event.clientY;
+           }
+         }
+         endGesture(event, true);
+       }}
       onPointerCancel={(event) => endGesture(event, false)}
       onPointerLeave={(event) => {
         if (gesture.current.id === null && event.pointerType !== 'touch') {
@@ -431,6 +483,7 @@ export default function StarBoyStage({ quality = 'high', onReady }) {
         if (gesture.current.id !== null) endGesture(event, false);
       }}
       onDoubleClick={handleDoubleClick}
+      onKeyDown={handleKeyDown}
     >
       <Canvas
         frameloop={paused ? 'never' : 'always'}

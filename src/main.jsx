@@ -438,6 +438,27 @@ const navItems = [
   { label: 'Contact', page: 'contact' },
 ];
 
+const scentFamilies = ['Woody', 'Floral', 'Amber', 'Fresh'];
+const familyTerms = {
+  Woody: ['cedar', 'vetiver', 'wood', 'sandalwood', 'oud'],
+  Floral: ['rose', 'jasmine', 'iris', 'lavender', 'peony', 'orange blossom'],
+  Amber: ['amber', 'vanilla', 'benzoin', 'tonka', 'caramel', 'honey'],
+  Fresh: ['citrus', 'bergamot', 'lemon', 'mint', 'grapefruit', 'apple', 'pear'],
+};
+
+function getScentFamily(product) {
+  const notes = product.notes.join(' ').toLowerCase();
+  return scentFamilies
+    .map((family) => ({ family, score: familyTerms[family].reduce((total, term) => total + (notes.includes(term) ? 1 : 0), 0) }))
+    .sort((a, b) => b.score - a.score)[0]?.family || 'Amber';
+}
+
+function getOccasion(product) {
+  if (product.collection === 'Women') return 'Evening & gifting';
+  if (product.collection === 'Unisex') return 'Everyday layering';
+  return 'After-hours';
+}
+
 // Measured from the existing STAR BOY product photograph. These coordinates
 // describe the visible bottle inside the 1254px square source, rather than
 // the full product-card rectangle.
@@ -516,6 +537,13 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
   const [quality, setQuality] = useState('high');
   const [focused, setFocused] = useState(false);
   const [activeMaterial, setActiveMaterial] = useState('glass');
+  const [interacted, setInteracted] = useState(false);
+  const [autoRotate, setAutoRotate] = useState(false);
+  const [backView, setBackView] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [sensitivity, setSensitivity] = useState(1);
+  const [tiltEnabled, setTiltEnabled] = useState(false);
+  const [lowPower, setLowPower] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -528,7 +556,9 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
         setStage('fallback');
         return;
       }
-      setQuality(detectStageQuality());
+      const detectedQuality = detectStageQuality();
+      setQuality(detectedQuality);
+      setLowPower(detectedQuality === 'low');
       setStage('loading');
     }
 
@@ -545,19 +575,98 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (stage !== 'loading') return undefined;
+    const timeout = window.setTimeout(() => {
+      journeyState.ready = false;
+      setStage('fallback');
+    }, 15000);
+    return () => window.clearTimeout(timeout);
+  }, [stage]);
+
   useEffect(() => () => {
     journeyState.ready = false;
+    journeyState.focused = false;
+    journeyState.autoRotate = false;
+    journeyState.backView = false;
+    journeyState.zoom = 1;
+    journeyState.dragSensitivity = 1;
+    journeyState.deviceTiltX = 0;
+    journeyState.deviceTiltY = 0;
     resetJourneyInteraction();
   }, []);
 
   useEffect(() => {
-    if (!focused) return undefined;
-    function closeOnEscape(event) {
-      if (event.key === 'Escape') setFocused(false);
+    journeyState.focused = focused;
+    document.body.classList.toggle('bottle-focus-open', focused);
+    if (!focused) {
+      journeyState.autoRotate = false;
+      setAutoRotate(false);
+      setTiltEnabled(false);
+      journeyState.deviceTiltX = 0;
+      journeyState.deviceTiltY = 0;
     }
-    window.addEventListener('keydown', closeOnEscape);
-    return () => window.removeEventListener('keydown', closeOnEscape);
+    return () => document.body.classList.remove('bottle-focus-open');
   }, [focused]);
+
+  const focusPanelRef = useDialogFocus(focused, () => setFocused(false));
+
+  useEffect(() => {
+    journeyState.autoRotate = autoRotate && focused;
+  }, [autoRotate, focused]);
+
+  useEffect(() => {
+    journeyState.backView = backView;
+  }, [backView]);
+
+  useEffect(() => {
+    journeyState.zoom = zoom;
+  }, [zoom]);
+
+  useEffect(() => {
+    journeyState.dragSensitivity = sensitivity;
+  }, [sensitivity]);
+
+  useEffect(() => {
+    if (!tiltEnabled) return undefined;
+    const handleOrientation = (event) => {
+      journeyState.deviceTiltX = Math.max(-1, Math.min(1, (event.gamma || 0) / 45));
+      journeyState.deviceTiltY = Math.max(-1, Math.min(1, (event.beta || 0) / 60));
+    };
+    window.addEventListener('deviceorientation', handleOrientation, { passive: true });
+    return () => {
+      window.removeEventListener('deviceorientation', handleOrientation);
+      journeyState.deviceTiltX = 0;
+      journeyState.deviceTiltY = 0;
+    };
+  }, [tiltEnabled]);
+
+  async function toggleDeviceTilt() {
+    if (tiltEnabled) {
+      setTiltEnabled(false);
+      return;
+    }
+    const Orientation = window.DeviceOrientationEvent;
+    if (!Orientation) return;
+    if (typeof Orientation.requestPermission === 'function') {
+      try {
+        if (await Orientation.requestPermission() !== 'granted') return;
+      } catch {
+        return;
+      }
+    }
+    setTiltEnabled(true);
+  }
+
+  function resetBottle() {
+    journeyState.targetYaw = 0;
+    journeyState.targetPitch = 0;
+    journeyState.spinYaw = 0;
+    journeyState.spinPitch = 0;
+    journeyState.backView = false;
+    setBackView(false);
+    setZoom(1);
+  }
 
   const has3d = stage === 'ready';
   const materialDetails = {
@@ -575,23 +684,36 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
       <div className={`journey-canvas-layer ${stage === 'loading' || stage === 'ready' ? 'is-mounted' : ''} ${has3d ? 'is-ready' : ''}`}>
         {(stage === 'loading' || stage === 'ready') && <StarBoyErrorBoundary onError={() => { journeyState.ready = false; setStage('fallback'); }}>
           <Suspense fallback={null}>
-            <LazyStarBoyStage quality={quality} onReady={() => { journeyState.ready = true; setStage('ready'); }} />
+            <LazyStarBoyStage quality={quality} onInteraction={() => setInteracted(true)} onZoomChange={setZoom} onReset={() => setBackView(false)} onReady={() => { journeyState.ready = true; setStage('ready'); }} />
           </Suspense>
         </StarBoyErrorBoundary>}
       </div>
+      {stage === 'loading' && <span className="journey-load-note" role="status">Preparing the bottle view…</span>}
+      {stage === 'fallback' && <span className="journey-fallback-note">Still the same bottle, shown in its studio photograph.</span>}
       <button className="journey-3d-hit" tabIndex={-1} aria-hidden="true" onClick={() => onOpenProduct(products[0])} />
       <span className="journey-specular" />
     </div>
     {focused && <button className="journey-focus-backdrop" onClick={() => setFocused(false)} aria-label="Close bottle focus view" />}
     {has3d && <button className="journey-focus-toggle" onClick={() => setFocused((value) => !value)} aria-pressed={focused} aria-label={focused ? 'Close bottle focus view' : 'Focus on the STAR BOY bottle'}>{focused ? 'Close view' : 'Explore bottle'}</button>}
-    {focused && <div className="journey-material-panel" aria-label="Bottle details">
+    {focused && <section ref={focusPanelRef} className="journey-material-panel" role="dialog" aria-modal="true" aria-label="Bottle details and controls" tabIndex={-1}>
       <div className="journey-material-tabs" role="tablist" aria-label="Bottle materials">
         {Object.entries(materialDetails).map(([key, [title]]) => <button key={key} role="tab" aria-selected={activeMaterial === key} className={activeMaterial === key ? 'active' : ''} onClick={() => setActiveMaterial(key)}>{title}</button>)}
       </div>
       <p>{materialDetails[activeMaterial][1]}</p>
-      <span>Drag the bottle to turn it · Esc to close</span>
-    </div>}
-    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
+      <div className="journey-controls">
+        <button onClick={resetBottle}>Reset view</button>
+        <button aria-pressed={backView} onClick={() => { setBackView((value) => !value); journeyState.targetYaw = 0; journeyState.targetPitch = 0; }}>{backView ? 'Show front' : 'Show back'}</button>
+        <button aria-pressed={autoRotate} disabled={journeyState.reduced} title={journeyState.reduced ? 'Unavailable while reduced motion is enabled' : undefined} onClick={() => setAutoRotate((value) => !value)}>{autoRotate ? 'Pause rotation' : 'Auto-rotate'}</button>
+        <div className="journey-zoom-controls" aria-label="Bottle zoom"><button aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(.7, Number((value - .1).toFixed(1))))}>−</button><span>{Math.round(zoom * 100)}%</span><button aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(1.5, Number((value + .1).toFixed(1))))}>+</button></div>
+        <label className="journey-sensitivity">Drag sensitivity<input aria-label="Drag sensitivity" type="range" min=".5" max="1.5" step=".1" value={sensitivity} onChange={(event) => setSensitivity(Number(event.target.value))} /></label>
+        {window.DeviceOrientationEvent && <button aria-pressed={tiltEnabled} onClick={toggleDeviceTilt}>{tiltEnabled ? 'Turn off motion tilt' : 'Try motion tilt'}</button>}
+        <button aria-pressed={lowPower} onClick={() => { const next = !lowPower; setLowPower(next); const detected = detectStageQuality(); setQuality(next ? 'low' : detected === 'low' ? 'medium' : detected); if (next) setAutoRotate(false); }}>Low-power {lowPower ? 'on' : 'off'}</button>
+        <button onClick={() => { setActiveMaterial('label'); setZoom(1.45); }}>Label close-up</button>
+      </div>
+      <span>Drag or use arrow keys · R resets · Esc closes</span>
+      <button className="journey-scent-link" onClick={() => { setFocused(false); window.setTimeout(() => onOpenProduct(products[0]), 60); }}>Explore STAR BOY scent notes <Icon name="arrow" size={14} /></button>
+    </section>}
+    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && !interacted && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
   </div>;
 }
 
@@ -693,6 +815,8 @@ function Home({ onNavigate, onOpenProduct, onAddToBag }) {
 
 function ProductCard({ product, index, onOpen, onAdd, featured = false }) {
   const revealRef = useReveal();
+  const [size, setSize] = useState('50 ml');
+  const price = SIZE_PRICES[size] || product.price;
   function handleImagePointerMove(event) {
     if (event.pointerType === 'touch') return;
     const rect = event.currentTarget.getBoundingClientRect();
@@ -705,24 +829,28 @@ function ProductCard({ product, index, onOpen, onAdd, featured = false }) {
   }
   return <article ref={revealRef} style={{ '--reveal-delay': `${Math.min(index, 7) * 45}ms` }} className={`product-card reveal-on-scroll ${featured ? `featured-card featured-card-${index + 1}` : ''}`}>
     <button className="product-image-wrap" onPointerMove={handleImagePointerMove} onPointerLeave={resetImageSpot} onClick={() => onOpen(product)} aria-label={`View ${product.name}`}>
-      <div className={`product-image product-image-${product.accent}`}><img src={product.image} alt={`${product.name} fragrance bottle`} loading={featured ? 'eager' : 'lazy'} decoding="async" /><span className="product-index">{String(index + 1).padStart(2, '0')}</span><span className="product-quick">View fragrance <Icon name="arrow" size={14} /></span></div>
+      <div className={`product-image product-image-${product.accent}`}><img src={product.image} alt={`${product.name} fragrance bottle`} loading={featured ? 'eager' : 'lazy'} decoding="async" /><span className="product-index">{String(index + 1).padStart(2, '0')}</span><span className="product-quick">Quick view <Icon name="arrow" size={14} /></span></div>
     </button>
-    <div className="product-info"><div><p className="product-kind">{product.collection} · {product.kind}</p><h3>{product.name}</h3><p className="product-notes">Inspired by {product.inspiredBy}</p></div><div className="product-purchase"><span>From {formatPrice(product.price)}</span><small>50 ml</small><button onClick={() => onAdd(product)} aria-label={`Add ${product.name} to bag`}><Icon name="plus" size={15} /></button></div></div>
+    <div className="product-info"><div><p className="product-kind">{product.collection} · {product.kind}</p><h3>{product.name}</h3><div className="product-tags"><span>{getScentFamily(product)}</span><span>{getOccasion(product)}</span></div><p className="product-notes">Inspired by {product.inspiredBy}</p></div><div className="product-purchase"><span>{formatPrice(price)}</span><div className="card-size-options" role="group" aria-label={`${product.name} size`}>{['50 ml', '100 ml'].map((option) => <button type="button" key={option} className={size === option ? 'selected' : ''} aria-pressed={size === option} onClick={() => setSize(option)}>{option}</button>)}</div><button className="card-add" onClick={() => onAdd({ ...product, price }, size)} aria-label={`Add ${product.name}, ${size}, to bag`}><Icon name="plus" size={15} /></button></div></div>
   </article>;
 }
 
 function Collection({ onOpenProduct, onAddToBag }) {
   const [filter, setFilter] = useState('All');
+  const [family, setFamily] = useState('All families');
+  const [sort, setSort] = useState('Featured');
   const filters = ['All', 'Men', 'Women', 'Unisex'];
-  const visible = products.filter((product) => filter === 'All' || product.collection === filter);
+  const visible = products
+    .filter((product) => (filter === 'All' || product.collection === filter) && (family === 'All families' || getScentFamily(product) === family))
+    .sort((a, b) => sort === 'Name A–Z' ? a.name.localeCompare(b.name) : sort === 'Price: low to high' ? a.price - b.price : sort === 'Price: high to low' ? b.price - a.price : sort === 'Newest' ? products.indexOf(b) - products.indexOf(a) : products.indexOf(a) - products.indexOf(b));
   const heroRef = useReveal();
   const toolbarRef = useReveal();
   const gridRef = useReveal();
   const noteRef = useReveal();
   return <main className="collection-page section-cream">
     <section ref={heroRef} className="collection-hero reveal-on-scroll"><div><p className="eyebrow">Collection / Y&amp;D</p><h1>Find your<br /><em>signature.</em></h1></div><p className="collection-intro">Eighteen considered fragrances across Men, Women and Unisex. Wear them alone, layer them freely, or let the day decide.</p></section>
-    <div ref={toolbarRef} className="collection-toolbar reveal-on-scroll"><div className="filter-tabs" role="tablist" aria-label="Filter fragrances">{filters.map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} role="tab" aria-selected={filter === item}>{item}</button>)}</div><span>{visible.length} fragrances</span></div>
-    <section ref={gridRef} className="collection-grid reveal-on-scroll">{visible.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={onOpenProduct} onAdd={onAddToBag} />)}</section>
+    <div ref={toolbarRef} className="collection-toolbar reveal-on-scroll"><div className="filter-tabs" role="tablist" aria-label="Filter fragrances">{filters.map((item) => <button key={item} className={filter === item ? 'active' : ''} onClick={() => setFilter(item)} role="tab" aria-selected={filter === item}>{item}</button>)}</div><label className="collection-select">Scent family<select value={family} onChange={(event) => setFamily(event.target.value)} aria-label="Filter by scent family">{['All families', ...scentFamilies].map((item) => <option key={item}>{item}</option>)}</select></label><label className="collection-select">Sort<select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Sort fragrances">{['Featured', 'Newest', 'Name A–Z', 'Price: low to high', 'Price: high to low'].map((item) => <option key={item}>{item}</option>)}</select></label><span aria-live="polite">{visible.length} fragrances</span></div>
+    {visible.length ? <section ref={gridRef} className="collection-grid reveal-on-scroll">{visible.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={onOpenProduct} onAdd={onAddToBag} />)}</section> : <div className="collection-empty"><p className="eyebrow">No fragrances in this edit</p><p>Try another scent family or clear your filters.</p><button className="text-link dark-link" onClick={() => { setFilter('All'); setFamily('All families'); }}>Clear filters <Icon name="arrow" size={16} /></button></div>}
     <section ref={noteRef} className="collection-note reveal-on-scroll"><p className="eyebrow">A note on wear</p><p className="display-small">“The best fragrance does not announce itself.<br /><em>It changes the air around you.”</em></p><span>— Y&amp;D, maison de parfum</span></section>
   </main>;
 }
@@ -801,14 +929,15 @@ function ProductPanel({ product, onClose, onAdd }) {
   const dialogRef = useDialogFocus(true, close);
   const sizeOptions = ['50 ml', '100 ml'];
   const activePrice = SIZE_PRICES[size] || product.price;
-  return <div className={`overlay-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label={`${product.name} details`}><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close product details" /><aside className="product-panel" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button><div className="panel-image" role="img" aria-label={`${product.name} fragrance bottle`} style={{ backgroundImage: `url(${product.image})` }}><span className="panel-image-label">Y&amp;D / {product.collection}</span></div><div className="panel-content"><div className="panel-heading"><div><p className="product-kind">{product.collection} · {product.kind}</p><h2>{product.name}</h2></div><span>{formatPrice(activePrice)}</span></div><p className="panel-description">{product.detail}</p><div className="note-pills">{product.notes.map((note) => <span key={note}>{note}</span>)}</div><div className="panel-section"><div className="panel-label"><span>Size</span><span>Delivery calculated at checkout</span></div><div className="size-options">{sizeOptions.map((option) => <button key={option} className={size === option ? 'selected' : ''} aria-pressed={size === option} onClick={() => setSize(option)}>{option} · {formatPrice(SIZE_PRICES[option])}</button>)}</div></div><div className="panel-buy"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity"><Icon name="minus" size={14} /></button><span aria-live="polite">{quantity}</span><button onClick={() => setQuantity(quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={14} /></button></div><Button onClick={() => { onAdd({ ...product, price: activePrice }, size, quantity); close(); }} variant="dark">Add to bag <Icon name="arrow" size={16} /></Button></div><div className="accordions"><details open><summary>The note structure <Icon name="chevron" size={15} /></summary><div className="accordion-body"><span><b>Opening</b>{product.notes[0]}</span><span><b>Heart</b>{product.notes[1]}</span><span><b>Base</b>{product.notes[2]}</span></div></details><details><summary>Shipping & returns <Icon name="chevron" size={15} /></summary><div className="accordion-body"><p>Delivery details and returns are confirmed at checkout.</p></div></details></div></div></aside></div>;
+  const addSelected = () => { onAdd({ ...product, price: activePrice }, size, quantity); close(); };
+  return <div className={`overlay-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label={`${product.name} details`}><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close product details" /><aside className="product-panel" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button><div className="panel-image" role="img" aria-label={`${product.name} fragrance bottle`} style={{ backgroundImage: `url(${product.image})` }}><span className="panel-image-label">Y&amp;D / {product.collection}</span></div><div className="panel-content"><div className="panel-heading"><div><p className="product-kind">{product.collection} · {product.kind}</p><h2>{product.name}</h2></div><span aria-live="polite">{formatPrice(activePrice)}</span></div><p className="panel-description">An independent Y&amp;D interpretation inspired by {product.inspiredBy}. {product.detail}</p><div className="product-tags panel-tags"><span>{getScentFamily(product)}</span><span>{getOccasion(product)}</span></div><div className="panel-notes-journey"><div><small>Opening</small><strong>{product.notes[0]}</strong></div><i /><div><small>Heart</small><strong>{product.notes[1] || 'The composition'}</strong></div><i /><div><small>Base</small><strong>{product.notes[2] || product.notes[0]}</strong></div></div><div className="wear-guide"><div><strong>Strength</strong><span>{product.kind} · concentrated scent</span></div><div><strong>Wear</strong><span>Longevity varies with skin, weather, and application.</span></div></div><div className="panel-section"><div className="panel-label"><span>Choose your size</span><span aria-live="polite">{formatPrice(activePrice / Number.parseInt(size, 10))} / ml</span></div><div className="size-options">{sizeOptions.map((option) => <button key={option} className={size === option ? 'selected' : ''} aria-pressed={size === option} onClick={() => setSize(option)}>{option} · {formatPrice(SIZE_PRICES[option])}</button>)}</div></div><div className="panel-buy"><div className="quantity"><button onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity"><Icon name="minus" size={14} /></button><span aria-live="polite">{quantity}</span><button onClick={() => setQuantity(quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={14} /></button></div><Button onClick={addSelected} variant="dark">Add to bag <Icon name="arrow" size={16} /></Button></div><div className="accordions"><details open><summary>The note structure <Icon name="chevron" size={15} /></summary><div className="accordion-body"><span><b>Opening</b>{product.notes[0]}</span><span><b>Heart</b>{product.notes[1] || 'The composition'}</span><span><b>Base</b>{product.notes[2] || product.notes[0]}</span></div></details><details><summary>Shipping & returns <Icon name="chevron" size={15} /></summary><div className="accordion-body"><p>Delivery details and returns are confirmed at checkout.</p></div></details></div></div><div className="panel-sticky-buy"><span>{size} · {formatPrice(activePrice)}</span><Button onClick={addSelected} variant="dark">Add to bag <Icon name="arrow" size={16} /></Button></div></aside></div>;
 }
 
-function BagDrawer({ bag, subtotal, onClose, onUpdate, onRemove, onCheckout }) {
+function BagDrawer({ bag, subtotal, onClose, onUpdate, onRemove, onChangeSize, onCheckout }) {
   const { closing, close } = useExitClose(onClose);
   const dialogRef = useDialogFocus(true, close);
   const { closing: checkoutClosing, close: closeCheckout } = useExitClose(onCheckout);
-  return <div className={`overlay-root ${closing || checkoutClosing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Shopping bag"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close shopping bag" /><aside className="bag-drawer" ref={dialogRef}><div className="drawer-head"><div><p className="eyebrow">Your selection</p><h2>Shopping bag <span>{bag.length ? `(${bag.reduce((sum, item) => sum + item.quantity, 0)})` : ''}</span></h2></div><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button></div>{bag.length === 0 ? <div className="empty-bag"><div className="empty-circle"><Icon name="bag" size={24} /></div><h3>Your bag is quiet.</h3><p>It is waiting for something with a little atmosphere.</p><button className="text-link dark-link" onClick={close}>Continue exploring <Icon name="arrow" size={16} /></button></div> : <><div className="bag-items">{bag.map((item) => <div className="bag-item" key={`${item.id}-${item.size}`}><div className="bag-item-image" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><div className="bag-item-info"><div className="bag-item-top"><div><p>{item.collection} · {item.kind}</p><h3>{item.name}</h3><span>{item.size}</span></div><button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><Icon name="close" size={15} /></button></div><div className="bag-item-bottom"><div className="quantity"><button onClick={() => onUpdate(item.id, item.size, item.quantity - 1)} aria-label="Decrease quantity"><Icon name="minus" size={13} /></button><span aria-live="polite">{item.quantity}</span><button onClick={() => onUpdate(item.id, item.size, item.quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={13} /></button></div><strong>{formatPrice(item.price * item.quantity)}</strong></div></div></div>)}</div><div className="drawer-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Shipping and taxes calculated at checkout.</p><Button variant="dark" onClick={closeCheckout}>Continue to checkout <Icon name="arrow" size={16} /></Button></div></>}</aside></div>;
+  return <div className={`overlay-root ${closing || checkoutClosing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Shopping bag"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close shopping bag" /><aside className="bag-drawer" ref={dialogRef}><div className="drawer-head"><div><p className="eyebrow">Your selection</p><h2>Shopping bag <span>{bag.length ? `(${bag.reduce((sum, item) => sum + item.quantity, 0)})` : ''}</span></h2></div><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button></div>{bag.length === 0 ? <div className="empty-bag"><div className="empty-circle"><Icon name="bag" size={24} /></div><h3>Your bag is quiet.</h3><p>It is waiting for something with a little atmosphere.</p><button className="text-link dark-link" onClick={close}>Continue exploring <Icon name="arrow" size={16} /></button></div> : <><div className="bag-items">{bag.map((item) => <div className="bag-item" key={`${item.id}-${item.size}`}><div className="bag-item-image" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><div className="bag-item-info"><div className="bag-item-top"><div><p>{item.collection} · {item.kind}</p><h3>{item.name}</h3><select className="bag-size-select" value={item.size} aria-label={`Size of ${item.name}`} onChange={(event) => onChangeSize(item, event.target.value)}>{['50 ml', '100 ml'].map((option) => <option key={option}>{option}</option>)}</select></div><button onClick={() => onRemove(item.id, item.size)} aria-label={`Remove ${item.name}`}><Icon name="close" size={15} /></button></div><div className="bag-item-bottom"><div className="quantity"><button onClick={() => onUpdate(item.id, item.size, item.quantity - 1)} aria-label="Decrease quantity"><Icon name="minus" size={13} /></button><span aria-live="polite">{item.quantity}</span><button onClick={() => onUpdate(item.id, item.size, item.quantity + 1)} aria-label="Increase quantity"><Icon name="plus" size={13} /></button></div><strong>{formatPrice(item.price * item.quantity)}</strong></div></div></div>)}</div><div className="drawer-summary"><div><span>Subtotal</span><strong>{formatPrice(subtotal)}</strong></div><p>Shipping and taxes calculated at checkout.</p><Button variant="dark" onClick={closeCheckout}>Continue to checkout <Icon name="arrow" size={16} /></Button></div></>}</aside></div>;
 }
 
 function PaymentMethodCard({ method, label, detail, selected, onSelect, tone }) {
@@ -847,6 +976,8 @@ function PaymentInstructions({ method, config, subtotal, transactionRef, setTran
 
 function CheckoutModal({ bag, subtotal, onClose, onComplete }) {
   const [complete, setComplete] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewData, setReviewData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('cod');
   const [transactionRef, setTransactionRef] = useState('');
@@ -862,6 +993,17 @@ function CheckoutModal({ bag, subtotal, onClose, onComplete }) {
   function submit(event) {
     event.preventDefault();
     if (submitted.current) return;
+    if (!reviewing) {
+      if (!event.currentTarget.reportValidity()) return;
+      const values = new FormData(event.currentTarget);
+      setReviewData({
+        email: values.get('email'),
+        name: `${values.get('firstName')} ${values.get('lastName')}`,
+        address: `${values.get('address')}, ${values.get('city')} ${values.get('postalCode')}, ${values.get('country')}`,
+      });
+      setReviewing(true);
+      return;
+    }
     if (paymentMethod !== 'cod' && (!paymentConfig[paymentMethod === 'vodafone' ? 'vodafoneCashNumber' : 'instapayHandle'] || !receipt || !transactionRef.trim())) {
       setSubmitError('Add the configured receiving details, transaction reference, and payment confirmation before submitting.');
       return;
@@ -888,7 +1030,7 @@ function CheckoutModal({ bag, subtotal, onClose, onComplete }) {
       onComplete(order);
     }, 450);
   }
-  return <div className={`overlay-root checkout-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Checkout"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close checkout" /><div className="checkout-modal" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button>{complete ? <div className="order-confirmation"><span className="success-mark">✓</span><p className="eyebrow">Order received</p><h2>Thank you for<br /><em>choosing Y&amp;D.</em></h2><p>{submittedStatus === 'Payment Submitted' ? 'Your payment evidence is with our team for review. We will confirm your order after verification.' : 'Your fragrance is being prepared with care.'}</p><span className="order-number">Order {orderNumber} · {submittedStatus}</span><button className="text-link dark-link" onClick={close}>Return to the house <Icon name="arrow" size={16} /></button></div> : <div className="checkout-grid"><div className="checkout-form-column"><div className="checkout-head"><p className="eyebrow">Y&amp;D / Secure checkout</p><h2>Make it<br /><em>yours.</em></h2></div><form className="checkout-form" onSubmit={submit}><div className="checkout-step"><span>01</span><div><h3>Contact</h3><label>Email address<input required name="email" type="email" autoComplete="email" placeholder="you@example.com" /></label></div></div><div className="checkout-step"><span>02</span><div><h3>Delivery</h3><div className="field-row"><label>First name<input required name="firstName" autoComplete="given-name" placeholder="First name" /></label><label>Last name<input required name="lastName" autoComplete="family-name" placeholder="Last name" /></label></div><label>Address<input required name="address" autoComplete="street-address" placeholder="Street address" /></label><div className="field-row"><label>City<input required name="city" autoComplete="address-level2" placeholder="City" /></label><label>Postal code<input required name="postalCode" autoComplete="postal-code" inputMode="numeric" placeholder="11511" /></label></div><label>Country<select name="country" autoComplete="country" defaultValue="Egypt"><option>Egypt</option><option>United States</option><option>United Kingdom</option><option>France</option></select></label></div></div><div className="checkout-step"><span>03</span><div><h3>Payment</h3><div className="payment-methods"><PaymentMethodCard tone="cod" method="cod" label="Cash on Delivery" detail="Pay when your order arrives" selected={paymentMethod === 'cod'} onSelect={() => { setPaymentMethod('cod'); setSubmitError(''); }} /><PaymentMethodCard tone="vodafone" method="vodafone" label="Vodafone Cash" detail="Transfer securely from your wallet" selected={paymentMethod === 'vodafone'} onSelect={() => { setPaymentMethod('vodafone'); setSubmitError(''); }} /><PaymentMethodCard tone="instapay" method="instapay" label="InstaPay" detail="Instant bank transfer in Egypt" selected={paymentMethod === 'instapay'} onSelect={() => { setPaymentMethod('instapay'); setSubmitError(''); }} /></div><PaymentInstructions method={paymentMethod} config={paymentConfig} subtotal={subtotal} transactionRef={transactionRef} setTransactionRef={setTransactionRef} receipt={receipt} setReceipt={setReceipt} uploadError={uploadError} setUploadError={setUploadError} /></div></div>{submitError && <div className="form-error">{submitError}</div>}<Button type="submit" variant="dark">{loading ? 'Preparing your order…' : `Place order · ${formatPrice(subtotal)}`} <Icon name="arrow" size={16} /></Button></form></div><div className="checkout-summary"><p className="eyebrow">Your selection</p><div className="checkout-summary-items">{bag.map((item) => <div key={`${item.id}-${item.size}`}><div className="summary-thumb" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><span><strong>{item.name}</strong><small>{item.size} · Qty {item.quantity}</small></span><b>{formatPrice(item.price * item.quantity)}</b></div>)}</div><div className="summary-totals"><span>Subtotal <b>{formatPrice(subtotal)}</b></span><span>Shipping <b>Calculated at checkout</b></span><span className="total-line">Total <b>{formatPrice(subtotal)}</b></span></div><p className="secure-note">Payment details are stored with your order for review.</p></div></div>}</div></div>;
+  return <div className={`overlay-root checkout-root ${closing ? 'is-closing' : ''}`} role="dialog" aria-modal="true" aria-label="Checkout"><button className="overlay-backdrop" tabIndex="-1" onClick={close} aria-label="Close checkout" /><div className="checkout-modal" ref={dialogRef}><button className="panel-close" onClick={close} aria-label="Close"><Icon name="close" size={20} /></button>{complete ? <div className="order-confirmation"><span className="success-mark">✓</span><p className="eyebrow">Order received</p><h2>Thank you for<br /><em>choosing Y&amp;D.</em></h2><p>{submittedStatus === 'Payment Submitted' ? 'Your payment evidence is with our team for review. We will confirm your order after verification.' : 'Your fragrance is being prepared with care.'}</p><span className="order-number">Order {orderNumber} · {submittedStatus}</span><button className="text-link dark-link" onClick={close}>Return to the house <Icon name="arrow" size={16} /></button></div> : <div className="checkout-grid"><div className="checkout-form-column"><div className="checkout-head"><p className="eyebrow">Y&amp;D / Secure checkout</p><h2>Make it<br /><em>yours.</em></h2></div><form className="checkout-form" onSubmit={submit}><div className="checkout-step"><span>01</span><div><h3>Contact</h3><label>Email address<input required name="email" type="email" autoComplete="email" placeholder="you@example.com" /></label></div></div><div className="checkout-step"><span>02</span><div><h3>Delivery</h3><div className="field-row"><label>First name<input required name="firstName" autoComplete="given-name" placeholder="First name" /></label><label>Last name<input required name="lastName" autoComplete="family-name" placeholder="Last name" /></label></div><label>Address<input required name="address" autoComplete="street-address" placeholder="Street address" /></label><div className="field-row"><label>City<input required name="city" autoComplete="address-level2" placeholder="City" /></label><label>Postal code<input required name="postalCode" autoComplete="postal-code" inputMode="numeric" placeholder="11511" /></label></div><label>Country<select name="country" autoComplete="country" defaultValue="Egypt"><option>Egypt</option><option>United States</option><option>United Kingdom</option><option>France</option></select></label></div></div><div className="checkout-step"><span>03</span><div><h3>Payment</h3><div className="payment-methods"><PaymentMethodCard tone="cod" method="cod" label="Cash on Delivery" detail="Pay when your order arrives" selected={paymentMethod === 'cod'} onSelect={() => { setPaymentMethod('cod'); setSubmitError(''); }} /><PaymentMethodCard tone="vodafone" method="vodafone" label="Vodafone Cash" detail="Transfer securely from your wallet" selected={paymentMethod === 'vodafone'} onSelect={() => { setPaymentMethod('vodafone'); setSubmitError(''); }} /><PaymentMethodCard tone="instapay" method="instapay" label="InstaPay" detail="Instant bank transfer in Egypt" selected={paymentMethod === 'instapay'} onSelect={() => { setPaymentMethod('instapay'); setSubmitError(''); }} /></div><PaymentInstructions method={paymentMethod} config={paymentConfig} subtotal={subtotal} transactionRef={transactionRef} setTransactionRef={setTransactionRef} receipt={receipt} setReceipt={setReceipt} uploadError={uploadError} setUploadError={setUploadError} /></div></div>{submitError && <div className="form-error" role="alert">{submitError}</div>}{reviewing && <section className="checkout-review" aria-live="polite"><p className="eyebrow">Review / Before you place the order</p><strong>{reviewData?.name} · {reviewData?.email}</strong><span>{reviewData?.address}</span><strong>{paymentMethod === 'cod' ? 'Cash on Delivery' : PAYMENT_METHODS[paymentMethod]}</strong><span>{bag.reduce((sum, item) => sum + item.quantity, 0)} items · {formatPrice(subtotal)}</span><p>Shipping is confirmed with your order. Check your details and payment selection before confirming.</p><button type="button" className="text-link dark-link" onClick={() => setReviewing(false)}>Edit details</button></section>}<Button type="submit" variant="dark">{loading ? 'Preparing your order…' : reviewing ? `Confirm order · ${formatPrice(subtotal)}` : 'Review order'} <Icon name="arrow" size={16} /></Button></form></div><div className="checkout-summary"><p className="eyebrow">Your selection</p><div className="checkout-summary-items">{bag.map((item) => <div key={`${item.id}-${item.size}`}><div className="summary-thumb" role="img" aria-label={`${item.name} fragrance bottle`} style={{ backgroundImage: `url(${item.image})` }} /><span><strong>{item.name}</strong><small>{item.size} · Qty {item.quantity}</small></span><b>{formatPrice(item.price * item.quantity)}</b></div>)}</div><div className="summary-totals"><span>Subtotal <b>{formatPrice(subtotal)}</b></span><span>Shipping <b>Calculated at checkout</b></span><span className="total-line">Total <b>{formatPrice(subtotal)}</b></span></div><p className="secure-note">Payment details are stored with your order for review.</p></div></div>}</div></div>;
 }
 
 function AdminDashboard() {
@@ -929,6 +1071,7 @@ function App() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState('');
+  const [toastProduct, setToastProduct] = useState(null);
   const [bag, setBag] = useState(() => {
     try { return JSON.parse(localStorage.getItem('yd-bag') || '[]'); } catch { return []; }
   });
@@ -940,7 +1083,7 @@ function App() {
     document.body.classList.toggle('no-scroll', Boolean(selectedProduct || bagOpen || checkoutOpen || menuOpen));
     return () => document.body.classList.remove('no-scroll');
   }, [selectedProduct, bagOpen, checkoutOpen, menuOpen]);
-  useEffect(() => { if (!toast) return undefined; const timer = window.setTimeout(() => setToast(''), 2600); return () => window.clearTimeout(timer); }, [toast]);
+  useEffect(() => { if (!toast) return undefined; const timer = window.setTimeout(() => { setToast(''); setToastProduct(null); }, 4200); return () => window.clearTimeout(timer); }, [toast]);
   useEffect(() => {
     function syncPage() {
       setPage(pageFromLocation());
@@ -974,12 +1117,14 @@ function App() {
   }
 
   function addToBag(product, size = product.size, quantity = 1) {
+    const selectedProduct = { ...product, price: SIZE_PRICES[size] || product.price };
     setBag((current) => {
       const match = current.find((item) => item.id === product.id && item.size === size);
       if (match) return current.map((item) => item === match ? { ...item, quantity: item.quantity + quantity } : item);
-      return [...current, { ...product, size, quantity }];
+      return [...current, { ...selectedProduct, size, quantity }];
     });
     setToast(`${product.name} added to your bag`);
+    setToastProduct({ ...selectedProduct, size, quantity });
   }
 
   function updateBag(id, size, quantity) {
@@ -987,6 +1132,20 @@ function App() {
   }
 
   function removeFromBag(id, size) { setBag((current) => current.filter((item) => !(item.id === id && item.size === size))); }
+
+  function changeBagSize(item, nextSize) {
+    if (item.size === nextSize) return;
+    const nextPrice = SIZE_PRICES[nextSize] || item.price;
+    setBag((current) => {
+      const remaining = current.filter((entry) => !(entry.id === item.id && entry.size === item.size));
+      const match = remaining.find((entry) => entry.id === item.id && entry.size === nextSize);
+      return match
+        ? remaining.map((entry) => entry === match ? { ...entry, quantity: entry.quantity + item.quantity } : entry)
+        : [...remaining, { ...item, size: nextSize, price: nextPrice }];
+    });
+    setToast(`${item.name} updated to ${nextSize}`);
+    setToastProduct({ ...item, size: nextSize, price: nextPrice });
+  }
 
   return <div className="app-shell"><SiteNav page={page} onNavigate={navigate} bagCount={bagCount} onBagOpen={() => setBagOpen(true)} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
     <div className="page-shell" key={page}>
@@ -998,9 +1157,9 @@ function App() {
     </div>
     <Footer onNavigate={navigate} />
     {selectedProduct && <ProductPanel product={selectedProduct} onClose={() => setSelectedProduct(null)} onAdd={addToBag} />}
-    {bagOpen && <BagDrawer bag={bag} subtotal={subtotal} onClose={() => setBagOpen(false)} onUpdate={updateBag} onRemove={removeFromBag} onCheckout={() => { setBagOpen(false); setCheckoutOpen(true); }} />}
+    {bagOpen && <BagDrawer bag={bag} subtotal={subtotal} onClose={() => setBagOpen(false)} onUpdate={updateBag} onRemove={removeFromBag} onChangeSize={changeBagSize} onCheckout={() => { setBagOpen(false); setCheckoutOpen(true); }} />}
     {checkoutOpen && <CheckoutModal bag={bag} subtotal={subtotal} onClose={() => setCheckoutOpen(false)} onComplete={() => setBag([])} />}
-    {toast && <div className="toast" role="status"><span className="toast-dot" />{toast}<button onClick={() => setBagOpen(true)}>View bag</button></div>}
+    {toast && <div className="toast" role="status">{toastProduct && <img className="toast-product-image" src={toastProduct.image} alt="" /> }<span className="toast-copy"><strong>{toast}</strong>{toastProduct && <small>{toastProduct.size} · Qty {toastProduct.quantity}</small>}</span><button onClick={() => setBagOpen(true)}>View bag</button><button className="toast-continue" onClick={() => { setToast(''); setToastProduct(null); }}>Continue shopping</button></div>}
   </div>;
 }
 

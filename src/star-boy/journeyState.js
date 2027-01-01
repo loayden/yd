@@ -13,6 +13,13 @@ export const journeyState = {
   pointerY: 0,
   reduced: false,
   ready: false,
+  focused: false,
+  autoRotate: false,
+  zoom: 1,
+  dragSensitivity: 1,
+  backView: false,
+  deviceTiltX: 0,
+  deviceTiltY: 0,
 
   // Interaction values owned by the 3D stage
   targetYaw: 0,
