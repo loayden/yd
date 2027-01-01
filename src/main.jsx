@@ -685,7 +685,7 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
       <div className={`journey-canvas-layer ${stage === 'loading' || stage === 'ready' ? 'is-mounted' : ''} ${has3d ? 'is-ready' : ''}`}>
         {(stage === 'loading' || stage === 'ready') && <StarBoyErrorBoundary onError={() => { journeyState.ready = false; setStage('fallback'); }}>
           <Suspense fallback={null}>
-            <LazyStarBoyStage quality={quality} onInteraction={() => setInteracted(true)} onZoomChange={setZoom} onReset={() => setBackView(false)} onReady={() => { journeyState.ready = true; setStage('ready'); }} />
+            <LazyStarBoyStage quality={quality} onInteraction={() => setInteracted(true)} onTap={() => { if (stage === 'ready') setFocused(true); }} onZoomChange={setZoom} onReset={() => setBackView(false)} onReady={() => { journeyState.ready = true; setStage('ready'); }} />
           </Suspense>
         </StarBoyErrorBoundary>}
       </div>
@@ -695,7 +695,7 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
       <span className="journey-specular" />
     </div>
     {focused && <button className="journey-focus-backdrop" onClick={() => setFocused(false)} aria-label="Close bottle focus view" />}
-    {has3d && <button className="journey-focus-toggle" onClick={() => setFocused((value) => !value)} aria-pressed={focused} aria-label={focused ? 'Close bottle focus view' : 'Focus on the STAR BOY bottle'}>{focused ? 'Close view' : 'Explore bottle'}</button>}
+    {has3d && focused && <button className="journey-focus-toggle" onClick={() => setFocused(false)} aria-label="Close bottle focus view">Close view</button>}
     {focused && <section ref={focusPanelRef} className="journey-material-panel" role="dialog" aria-modal="true" aria-label="Bottle details and controls" tabIndex={-1}>
       <div className="journey-material-tabs" role="tablist" aria-label="Bottle materials">
         {Object.entries(materialDetails).map(([key, [title]]) => <button key={key} role="tab" aria-selected={activeMaterial === key} className={activeMaterial === key ? 'active' : ''} onClick={() => setActiveMaterial(key)}>{title}</button>)}
@@ -717,7 +717,7 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
       <span>Drag or arrows · R resets · Esc closes</span>
       <button className="journey-scent-link" onClick={() => { setFocused(false); window.setTimeout(() => onOpenProduct(products[0]), 60); }}>Explore STAR BOY scent notes <Icon name="arrow" size={14} /></button>
     </section>}
-    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && !interacted && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
+    <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && !interacted && <span className="journey-drag-tip">Tap bottle · Drag to rotate</span>}<i /></div>
   </div>;
 }
 

@@ -292,7 +292,7 @@ export function StarBoyScene({ config, onReady }) {
 
 // ---------------- Canvas wrapper + pointer interaction ----------------
 
-export default function StarBoyStage({ quality = 'high', onReady, onInteraction, onZoomChange, onReset }) {
+export default function StarBoyStage({ quality = 'high', onReady, onInteraction, onTap, onZoomChange, onReset }) {
   const config = QUALITY[quality] || QUALITY.high;
   const gesture = useRef({ id: null, startX: 0, startY: 0, lastX: 0, lastY: 0, lastT: 0, startYaw: 0, startPitch: 0, moved: false, lastTapTime: 0, lastTapX: 0, lastTapY: 0 });
   const [dragging, setDragging] = useState(false);
@@ -419,6 +419,12 @@ export default function StarBoyStage({ quality = 'high', onReady, onInteraction,
   }
 
   function handleKeyDown(event) {
+    if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
+      event.preventDefault();
+      onTap?.();
+      onInteraction?.();
+      return;
+    }
     const step = 0.32 * (journeyState.dragSensitivity || 1);
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
@@ -453,13 +459,14 @@ export default function StarBoyStage({ quality = 'high', onReady, onInteraction,
       className={`star-boy-stage ${dragging ? 'is-dragging' : ''}`}
       role="application"
       tabIndex={0}
-      aria-label="Interactive 3D STAR BOY perfume bottle. Drag or use arrow keys to rotate and tilt; press R or Home to reset."
+      aria-label="Interactive 3D STAR BOY perfume bottle. Press Enter to explore bottle details, drag or use arrow keys to rotate and tilt; press R or Home to reset."
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
        onPointerUp={(event) => {
          const g = gesture.current;
          const wasTap = g.id === event.pointerId && !g.moved;
-         if (wasTap && event.pointerType === 'touch') {
+         if (wasTap) onTap?.();
+          if (wasTap && event.pointerType === 'touch') {
            const now = performance.now();
            if (now - g.lastTapTime < 340 && Math.hypot(event.clientX - g.lastTapX, event.clientY - g.lastTapY) < 28) {
              handleDoubleClick();
