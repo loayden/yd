@@ -537,6 +537,7 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
   const [quality, setQuality] = useState('high');
   const [focused, setFocused] = useState(false);
   const [activeMaterial, setActiveMaterial] = useState('glass');
+  const [controlsExpanded, setControlsExpanded] = useState(false);
   const [interacted, setInteracted] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
   const [backView, setBackView] = useState(false);
@@ -670,9 +671,9 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
 
   const has3d = stage === 'ready';
   const materialDetails = {
-    glass: ['The glass', 'A clear, sculpted flacon lets the amber tone catch the light.'],
-    cap: ['The cap', 'A dark, polished crown gives the bottle its distinctive silhouette.'],
-    label: ['The label', 'A restrained front label keeps the STAR BOY name at the center.'],
+    glass: ['The glass', 'Sculpted glass catches the warm amber light.'],
+    cap: ['The cap', 'A polished dark crown finishes the silhouette.'],
+    label: ['The label', 'A quiet label keeps STAR BOY in focus.'],
   };
 
   return <div className={`bottle-journey ${focused ? 'is-focused' : ''}`} ref={visualRef}>
@@ -700,17 +701,20 @@ function BottleJourney({ rootRef, visualRef, onOpenProduct }) {
         {Object.entries(materialDetails).map(([key, [title]]) => <button key={key} role="tab" aria-selected={activeMaterial === key} className={activeMaterial === key ? 'active' : ''} onClick={() => setActiveMaterial(key)}>{title}</button>)}
       </div>
       <p>{materialDetails[activeMaterial][1]}</p>
-      <div className="journey-controls">
+      <div className="journey-controls journey-primary-controls">
         <button onClick={resetBottle}>Reset view</button>
         <button aria-pressed={backView} onClick={() => { setBackView((value) => !value); journeyState.targetYaw = 0; journeyState.targetPitch = 0; }}>{backView ? 'Show front' : 'Show back'}</button>
-        <button aria-pressed={autoRotate} disabled={journeyState.reduced} title={journeyState.reduced ? 'Unavailable while reduced motion is enabled' : undefined} onClick={() => setAutoRotate((value) => !value)}>{autoRotate ? 'Pause rotation' : 'Auto-rotate'}</button>
         <div className="journey-zoom-controls" aria-label="Bottle zoom"><button aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(.7, Number((value - .1).toFixed(1))))}>−</button><span>{Math.round(zoom * 100)}%</span><button aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(1.5, Number((value + .1).toFixed(1))))}>+</button></div>
+      </div>
+      <button className="journey-more-toggle" aria-expanded={controlsExpanded} aria-controls="journey-extra-controls" onClick={() => setControlsExpanded((value) => !value)}>{controlsExpanded ? 'Fewer controls' : 'More controls'}</button>
+      {controlsExpanded && <div className="journey-extra-controls" id="journey-extra-controls">
+        <button aria-pressed={autoRotate} disabled={journeyState.reduced} title={journeyState.reduced ? 'Unavailable while reduced motion is enabled' : undefined} onClick={() => setAutoRotate((value) => !value)}>{autoRotate ? 'Pause rotation' : 'Auto-rotate'}</button>
         <label className="journey-sensitivity">Drag sensitivity<input aria-label="Drag sensitivity" type="range" min=".5" max="1.5" step=".1" value={sensitivity} onChange={(event) => setSensitivity(Number(event.target.value))} /></label>
         {window.DeviceOrientationEvent && <button aria-pressed={tiltEnabled} onClick={toggleDeviceTilt}>{tiltEnabled ? 'Turn off motion tilt' : 'Try motion tilt'}</button>}
         <button aria-pressed={lowPower} onClick={() => { const next = !lowPower; setLowPower(next); const detected = detectStageQuality(); setQuality(next ? 'low' : detected === 'low' ? 'medium' : detected); if (next) setAutoRotate(false); }}>Low-power {lowPower ? 'on' : 'off'}</button>
         <button onClick={() => { setActiveMaterial('label'); setZoom(1.45); }}>Label close-up</button>
-      </div>
-      <span>Drag or use arrow keys · R resets · Esc closes</span>
+      </div>}
+      <span>Drag or arrows · R resets · Esc closes</span>
       <button className="journey-scent-link" onClick={() => { setFocused(false); window.setTimeout(() => onOpenProduct(products[0]), 60); }}>Explore STAR BOY scent notes <Icon name="arrow" size={14} /></button>
     </section>}
     <div className="journey-mark"><span>Y&amp;D / signature bottle</span>{has3d && !focused && !interacted && <span className="journey-drag-tip">Drag to rotate</span>}<i /></div>
