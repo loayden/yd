@@ -446,6 +446,8 @@ select { padding-right: 30px; background-image: url("data:image/svg+xml,%3Csvg x
 .journey-controls { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0 4px; }
 .journey-more-toggle { min-height: 36px; }
 .journey-extra-controls { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 6px; }
+.journey-more-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border: 1px solid rgba(189,109,69,.55); color: var(--copper); background: rgba(189,109,69,.1); transition: border-color .2s ease, background .2s ease, color .2s ease; }
+.journey-more-toggle:hover, .journey-more-toggle[aria-expanded="true"] { border-color: var(--copper); color: var(--paper); background: rgba(189,109,69,.24); }
 @media (max-width: 900px) {
   .journey-controls { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; }
   .journey-controls > button, .journey-zoom-controls { min-width: 0; min-height: 44px; padding: 0 5px; font-size: 8px; }
